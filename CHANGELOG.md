@@ -2,6 +2,17 @@
 
 Human-facing chronological record; newest first. One entry per change — what and why.
 
+- 2026-11-15: Launcher family aliases `sonnet`, `opus`, `haiku` and `fable` now pass the bare name to the
+  claude CLI, so the CLI's own alias picks the newest model in that family and the table needs no
+  bump when one ships. Pinned aliases remain for exact versions: `sonnet55`, `sonnet5`, `opus55`, `opus5`
+  (plus full IDs from the table). A session was launched on Opus 5 when 5.5 was wanted because
+  `opus` was a hand-kept map to claude-opus-5, and haiku/fable were also stale (4.5, 5.1 against
+  5.5, 5.2). Checked 2026-11-15 with `claude --model <family> -p`: opus -> claude-opus-5-5,
+  sonnet -> claude-sonnet-5-5, haiku -> claude-haiku-5-5, fable -> claude-fable-5-2 (self-reported).
+  The default pin RC_MODEL stays an explicit full ID. Picker labels now read "(latest)". Tradeoff:
+  the CLI alias moves with the claude binary, and a resumed thread can land on a newer model.
+  Loads only after the LaunchAgent restarts (rc_settings and rc_page are held in memory).
+
 - 2026-09-30: Pin moves from Sonnet 5 to Sonnet 5.5 (`claude-sonnet-5-5`), at Matt's request
   after the release. `RC_MODEL` now defaults to it, the `?model=` alias `sonnet` (and a new
   `sonnet55`) resolves to it, and `sonnet5` keeps the previous model reachable; the picker's
