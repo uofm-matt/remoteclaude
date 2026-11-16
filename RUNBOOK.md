@@ -186,7 +186,7 @@ Every launch passes `--model`, fresh and resume alike: `RC_MODEL` (default
 `claude-sonnet-5-5`, Sonnet 5.5) unless the request names another. A resumed thread otherwise keeps the
 model it last ran on, and `--model` overrides that (verified 2026-09-19), so without the
 pin a session drifts. `/launch?model=` (or the picker's "launch on" dropdown) takes
-`sonnet` (and `sonnet55`, both Sonnet 5.5), `sonnet5` (the previous Sonnet), `opus`, `fable`, `haiku` or a full ID from the allowlist in `rc_settings.py`;
+`sonnet`, `opus`, `haiku` and `fable` (bare family names, so the CLI picks the latest in each), the pinned `sonnet55`, `sonnet5` (the previous Sonnet), `opus55` and `opus5` (the previous Opus), or a full ID from the allowlist in `rc_settings.py`;
 only those IDs ever reach the claude argv, and anything else returns `failed` listing the
 allowed values before anything spawns. A model requested for an already-live project is
 not applied (`already` carries a note); `/stop` then `/launch` to switch. `/status`

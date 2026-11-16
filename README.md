@@ -82,7 +82,7 @@ directory name under `~/projects`.
 
 | Route | What it does |
 |---|---|
-| `/launch?proj=P[&model=M]` | Start P's session. `{"status":"launched"}`, `{"status":"already","kind":"tmux\|extrc\|desk"}` (nothing started; a `note` says a requested `model` was not applied), or `{"status":"failed","reason":...}`. `M` is `sonnet` (Sonnet 5.5), `sonnet5`, `opus`, `fable`, `haiku` or a full ID from the allowlist in `rc_settings.py`; anything else fails with the allowed list. Default is the `RC_MODEL` pin. |
+| `/launch?proj=P[&model=M]` | Start P's session. `{"status":"launched"}`, `{"status":"already","kind":"tmux\|extrc\|desk"}` (nothing started; a `note` says a requested `model` was not applied), or `{"status":"failed","reason":...}`. `M` is `sonnet`, `opus`, `haiku`, `fable` (each the CLI's own latest in that family) or the pinned `sonnet55`, `sonnet5`, `opus55`, `opus5` or a full ID from the allowlist in `rc_settings.py`; anything else fails with the allowed list. Default is the `RC_MODEL` pin. |
 | `/stop?proj=P[&desk=1]` | Close P's remote-control session, launcher tmux or external. `stopped`, `idle` (nothing matched), or `failed`. It never touches a desktop claude unless `desk=1`. |
 | `/status` | JSON: `projects`, `running` (launcher tmux), `extrc`, `desk`, per-session `states`, `git`, `roots`, `login`, `settings`, and the pinned `model`. |
 | `/create?proj=P` | Make the project, then launch it. |

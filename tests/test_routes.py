@@ -350,6 +350,16 @@ class RouteTest(ServerCase):
         status, body = self.get("/launch?proj=p&model=opus&json=1")
         self.assertEqual(json.loads(body)["status"], "launched")
         newsession = next(c for c in calls if "new-session" in " ".join(map(str, c)))
+        self.assertIn("--model opus --remote-control", newsession[-1])
+
+    def test_launch_route_opus5_alias_keeps_the_previous_opus(self):
+        os.makedirs(os.path.join(rc_config.PARENT, "p"))
+        calls = []
+        real = subprocess.run
+        subprocess.run = lambda cmd, **kw: (calls.append(cmd), real(cmd, **kw))[1]
+        self.responses = spawn_ok()
+        self.get("/launch?proj=p&model=opus5&json=1")
+        newsession = next(c for c in calls if "new-session" in " ".join(map(str, c)))
         self.assertIn("--model claude-opus-5 --remote-control", newsession[-1])
 
     def test_launch_route_unknown_model_fails_with_allowed_list(self):
