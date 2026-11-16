@@ -235,7 +235,8 @@ async function createProj(n){
   $('#q').value=n;render();
   const drop=()=>{const i=PROJECTS.indexOf(n);if(i>=0)PROJECTS.splice(i,1);};
   try{
-    const r=await fetch('/create?proj='+encodeURIComponent(n));
+    const mv=$('#modelsel').value;  // the same picker /launch uses; "" = the pin
+    const r=await fetch('/create?proj='+encodeURIComponent(n)+(mv?'&model='+encodeURIComponent(mv):''));
     const j=await r.json();
     STARTING.delete(n);
     if(j.status!=='created'&&j.status!=='exists'){
@@ -245,7 +246,7 @@ async function createProj(n){
     if(j.status==='exists')toast(n+' already exists');
     else if(j.launch&&j.launch!=='launched')
       toast('created '+n+', start failed: '+(j.launch_reason||j.launch));
-    else toast('\\u2713 created & started '+n);
+    else toast('\\u2713 created & started '+n+(mv?' on '+mv:''));
   }catch(e){STARTING.delete(n);drop();render();toast('failed: '+n);}
 }
 async function poll(){

@@ -82,10 +82,10 @@ directory name under `~/projects`.
 
 | Route | What it does |
 |---|---|
-| `/launch?proj=P[&model=M]` | Start P's session. `{"status":"launched"}`, `{"status":"already","kind":"tmux\|extrc\|desk"}` (nothing started; a `note` says a requested `model` was not applied), or `{"status":"failed","reason":...}`. `M` is `sonnet`, `opus`, `haiku`, `fable` (each the CLI's own latest in that family) or the pinned `sonnet55`, `sonnet5`, `opus55`, `opus5` or a full ID from the allowlist in `rc_settings.py`; anything else fails with the allowed list. Default is the `RC_MODEL` pin. |
+| `/launch?proj=P[&model=M]` | Start P's session. `{"status":"launched"}`, `{"status":"already","kind":"tmux\|extrc\|desk"}` (nothing started; a `note` says a requested `model` was not applied), or `{"status":"failed","reason":...}`. `M` is `sonnet`, `opus`, `haiku`, `fable` (each the CLI's own latest in that family) or the pinned `sonnet55`, `sonnet5`, `opus55`, `opus5`, `haiku45`, `fable51` or one of the full IDs those name; anything else fails with that list. Default is the `RC_MODEL` pin. |
 | `/stop?proj=P[&desk=1]` | Close P's remote-control session, launcher tmux or external. `stopped`, `idle` (nothing matched), or `failed`. It never touches a desktop claude unless `desk=1`. |
 | `/status` | JSON: `projects`, `running` (launcher tmux), `extrc`, `desk`, per-session `states`, `git`, `roots`, `login`, `settings`, and the pinned `model`. |
-| `/create?proj=P` | Make the project, then launch it. |
+| `/create?proj=P[&model=M]` | Make the project, then launch it on `M` (same values as `/launch`). An unknown `M` fails before anything is made. |
 | `/settings?name=fork\|worktree&on=0\|1` | Persist one of the two launcher switches. |
 | `/addroot?path=D` | Register an extra project root. |
 | `/version` | Unauthenticated build stamp, used by the watchdog. |

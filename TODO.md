@@ -538,3 +538,12 @@ before you schedule from a stale entry: check the claim still holds, then act.
 > **DONE 2026-08-16** — CHANGELOG.md started during the token remediation.
 
 - [ ] Add `CHANGELOG.md`.
+
+## From the 2026-11-15 gate (upload fix)
+
+- [ ] Two clients resuming one file at once corrupt it: `_drain_body` truncates the shared `.rcpart` to each PUT's offset with no lock, and the file finalizes with a zero gap while reporting done. Reproduced 2026-11-15 against the real handler (two raw-socket PUTs, same X-Rc-Id). Not reachable from one page since the queue fix. Do not fix it by refusing the second writer: that was tried and blocked a phone's resume after a half-open drop until the 60 s read timeout (`rc_upload.js` stalled out in about 10 s). The likely shape is newest-writer-wins: a takeover bumps a per-temp generation under a lock, the stale writer checks it before each chunk and before finalize, and the claim keys on the temp's inode (case and NFD variants of one name share an inode on APFS).
+- [ ] Android: `MainActivity.onResume` reloads the page on every return to the foreground, which drops an in-flight upload batch (the partial survives on the server). `MainActivity.kt:83-84,140-141` comments still say a pick starts the upload. Kotlin, CI-only.
+- [ ] `putSlice` sets no XHR timeout, so a dead path can hang a batch until the OS TCP timeout; pull-to-refresh with its confirm is the way out.
+- [ ] No `beforeunload` guard: tapping a folder, a breadcrumb or a viewable file mid-batch navigates away and drops the batch. A guard would double-prompt after pull-to-refresh's own confirm, so it needs the two reconciled.
+- [ ] The queue folds names with `normalize('NFC').toLowerCase()`, which is not full Unicode case folding (`straße` vs `STRASSE`, final sigma); such a pair can still queue twice and the second replaces the first on the share. JS has no casefold; the server has the same gap.
+

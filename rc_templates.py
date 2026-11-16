@@ -23,7 +23,10 @@ document.body.appendChild(b);
 addEventListener('touchstart',function(e){if(se.scrollTop<=0){y0=e.touches[0].clientY;a=true;dy=0;}},{passive:true});
 addEventListener('touchmove',function(e){if(!a)return;dy=e.touches[0].clientY-y0;
 if(dy>0&&se.scrollTop<=0){b.style.height=Math.min(dy*0.5,46)+'px';b.textContent=dy>T?'\\u21bb release to refresh':'\\u21bb pull to refresh';}else{a=false;b.style.height='0';}},{passive:true});
-addEventListener('touchend',function(){if(!a)return;a=false;if(dy>T){b.style.height='46px';b.textContent='\\u21bb refreshing\\u2026';location.reload();}else{b.style.height='0';}});})();"""
+addEventListener('touchend',function(){if(!a)return;a=false;
+if(dy>T&&window.rcBusy&&window.rcBusy()&&!confirm('An upload is running. Stop it and reload?')){
+b.style.height='0';return;}
+if(dy>T){b.style.height='46px';b.textContent='\\u21bb refreshing\\u2026';location.reload();}else{b.style.height='0';}});})();"""
 
 # shared color tokens + light-mode overrides, spliced into both pages (filled into __THEME__) so
 # the palette can't drift between the launcher and the files page. FILES_PAGE also gets --panel

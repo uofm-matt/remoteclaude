@@ -94,6 +94,11 @@ class OrchestrationTest(MockedToolsCase):
             rc_settings.resolve_model("claude-sonnet-5"), "claude-sonnet-5"
         )
         self.assertEqual(rc_settings.resolve_model("claude-opus-5"), "claude-opus-5")
+        # every family keeps its previous model pinned, not only sonnet and opus
+        self.assertEqual(
+            rc_settings.resolve_model("haiku45"), "claude-haiku-4-5-20251001"
+        )
+        self.assertEqual(rc_settings.resolve_model("fable51"), "claude-fable-5-1")
         self.assertEqual(rc_settings.resolve_model(""), rc_settings.MODEL)
         self.assertIsNone(rc_settings.resolve_model("gpt-9"))
         self.assertIsNone(rc_settings.resolve_model("claude-nonexistent"))

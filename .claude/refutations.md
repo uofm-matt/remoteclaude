@@ -107,3 +107,13 @@ Written by `refute.py`; the format is parsed, so keep the `- key: value` shape.
 - oracle: live_kind force-freshes rc_projects+desk_projects (invalidate) before the check, pinned by test_launch_freshness_a_stale_cache_does_not_refuse; a normally-exited session leaves no has_session=true zombie (remain-on-exit is off in steady state); recovery of any stuck session is /stop (closes any kind) then /launch, by design
 - cost: one cross-family panel run (job cf4318b3); openai raised both from the scoped diff
 - unmeasured: a tmux session wedged with remain-on-exit stuck ON was not exercised; recovery there is still /stop then /launch
+
+## The family aliases (sonnet, opus, haiku, fable) passed bare to the claude CLI are only self-reported to resolve to the newest model, not verified
+
+- scope: `rc_settings.py`
+- verdict: REFUTED
+- measured: 2026-11-15
+- commit: eccb4884f5185d6e9a0030cc3c53e70639b69262
+- oracle: claude -p --model <family> --output-format json, modelUsage keys on 2026-11-15: sonnet=claude-sonnet-5-5, opus=claude-opus-5-5, haiku=claude-haiku-5-5, fable=claude-fable-5-2 (CLI 2.1.325 (Claude Code))
+- cost: four one-line CLI calls
+- unmeasured: the mapping is the CLI binary's and moves with each CLI update; context window per resolved model not checked

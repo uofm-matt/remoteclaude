@@ -24,9 +24,10 @@ RESUME = os.environ.get("RC_RESUME", "continue")  # continue | fork | off
 MODEL = os.environ.get("RC_MODEL", "claude-sonnet-5-5")
 # The models a /launch?model= request may pick. The bare family names (sonnet, opus, haiku,
 # fable) go to the claude CLI as-is, so the CLI's own alias picks the newest model in that
-# family and nothing here needs bumping (verified 2026-11-15: opus -> claude-opus-5-5,
-# fable -> claude-fable-5-2). The numbered aliases pin an exact older ID. Only these values
-# ever reach the claude argv (a request value is never passed through as free text).
+# family and nothing here needs bumping (verified 2026-11-15 from modelUsage of real calls:
+# sonnet and opus -> 5.5, haiku -> claude-haiku-5-5, fable -> claude-fable-5-2). The
+# numbered aliases pin an exact ID, so each family keeps its previous model reachable. Only
+# these values ever reach the claude argv (a request value is never passed through as text).
 MODEL_ALIASES = {
     "sonnet": "sonnet",
     "opus": "opus",
@@ -36,17 +37,26 @@ MODEL_ALIASES = {
     "sonnet5": "claude-sonnet-5",
     "opus55": "claude-opus-5-5",
     "opus5": "claude-opus-5",
+    "haiku45": "claude-haiku-4-5-20251001",
+    "fable51": "claude-fable-5-1",
 }
 MODELS = frozenset(MODEL_ALIASES.values())
 
 
 def resolve_model(value: str) -> str | None:
-    """A /launch?model= value -> a full allowlisted model ID, or None if unrecognized.
-    Accepts a full ID or a short alias; empty falls back to the RC_MODEL default (which is
-    operator-set, so it is trusted even if it is not in the request allowlist)."""
+    """A ?model= value -> the allowlisted value to pass as --model (a bare family name or a
+    full ID), or None if unrecognized. Accepts an alias or a full ID from the table; empty
+    falls back to the RC_MODEL default (operator-set, so trusted even outside the table)."""
     if not value:
         return MODEL
     return value if value in MODELS else MODEL_ALIASES.get(value)
+
+
+def unknown_model_reason(value: str) -> str:
+    """The refusal for a ?model= that resolve_model() rejected, naming what it accepts."""
+    aliases = " ".join(sorted(MODEL_ALIASES))
+    full = " ".join(sorted(MODELS - MODEL_ALIASES.keys()))
+    return f"unknown model {value!r}; allowed: {aliases}, or the full IDs {full}"
 
 
 SETTINGS_FILE = Path(
