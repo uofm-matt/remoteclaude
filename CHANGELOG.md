@@ -13,6 +13,14 @@ Human-facing chronological record; newest first. One entry per change — what a
   the CLI alias moves with the claude binary, and a resumed thread can land on a newer model.
   Loads only after the LaunchAgent restarts (rc_settings and rc_page are held in memory).
 
+- 2026-10-06: Files page queues picks instead of uploading on the first selection. "+ add files"
+  can be tapped repeatedly (the Android picker returns after every selection and cannot span
+  visits); picks accumulate, deduped by name, size and mtime, behind an "upload N (size)" and a
+  "clear" button. Failed files stay queued for retry. Page-only change, no APK rebuild; the
+  label text moved into a span because writing progress into the label's textContent used to
+  delete the file input. Not tried on a phone: queued File objects need to stay readable after
+  the picker closes in the WebView.
+
 - 2026-09-30: Pin moves from Sonnet 5 to Sonnet 5.5 (`claude-sonnet-5-5`), at Matt's request
   after the release. `RC_MODEL` now defaults to it, the `?model=` alias `sonnet` (and a new
   `sonnet55`) resolves to it, and `sonnet5` keeps the previous model reachable; the picker's

@@ -23,6 +23,7 @@ font-weight:600;text-transform:uppercase}
 border:1px solid var(--bd);border-radius:8px;padding:6px 12px;cursor:pointer;
 -webkit-tap-highlight-color:transparent}
 .up:active{background:var(--row2)}
+button.up{font:inherit;font-size:12px;background:none;margin-left:6px}
 .sortbar{display:flex;gap:6px;align-items:center;margin-top:10px;flex-wrap:wrap}
 .sortlbl{color:var(--mut);font-size:11px;letter-spacing:.3px;text-transform:uppercase}
 .sortbtn{border:1px solid var(--bd);border-radius:8px;padding:5px 11px;font:inherit;
@@ -44,13 +45,14 @@ li.empty{background:none;color:var(--mut);text-align:center;padding:30px}
 <header>
 <h1>rc-share &middot; __HOST__</h1>
 <div class=crumb>__CRUMB__</div>
-<label class=up id=up>+ upload<input id=f type=file multiple hidden></label>
+<label class=up id=up><span id=ut>+ add files</span><input id=f type=file multiple hidden></label>
+<span id=q hidden><button class=up id=go></button><button class=up id=clr>clear</button></span>
 <div class=st id=st hidden></div>
 <div class=sortbar><span class=sortlbl>sort</span><button class=sortbtn data-k=n>name</button><button class=sortbtn data-k=s>size</button><button class=sortbtn data-k=t>date</button></div>
 </header>
 <ul>__ROWS__</ul>
 <script>
-var REL=__REL__,up=document.getElementById('up'),st=document.getElementById('st');
+var REL=__REL__,ut=document.getElementById('ut'),st=document.getElementById('st');
 // The Android wrapper tags its UA; there the WebView's DownloadManager saves the file and
 // the app calls rcDownloadDone() when it finishes. Elsewhere the page fetches the bytes
 // itself so it can show progress and confirm, then hands them to a download link.
@@ -85,7 +87,7 @@ __UPLOAD__
 function putSlice(url,fl,off,end,total,rid){return new Promise(function(res){
 var x=new XMLHttpRequest();x.open('PUT',url);
 x.setRequestHeader('X-Rc-Offset',off);x.setRequestHeader('X-Rc-Total',total);x.setRequestHeader('X-Rc-Id',rid);
-x.upload.onprogress=function(e){up.textContent=fl.name+' '+Math.floor((off+e.loaded)*100/total)+'% '+hum(off+e.loaded)+'/'+hum(total);};
+x.upload.onprogress=function(e){ut.textContent=fl.name+' '+Math.floor((off+e.loaded)*100/total)+'% '+hum(off+e.loaded)+'/'+hum(total);};
 x.onload=function(){res(x.status===200);};x.onerror=function(){res(false);};x.onabort=function(){res(false);};
 x.send(fl.slice(off,end));});}
 async function uploadFile(fl){
@@ -97,16 +99,23 @@ if(!h.ok)return -1;
 return parseInt(h.headers.get('X-Rc-Have')||'0',10)||0;}catch(e){return -1;}}
 function send(off,end){return putSlice(url,fl,off,end,total,rid);}
 var r=await resumeUpload(total,probe,send,
-{onRetry:async function(){up.textContent=fl.name+' dropped \\u2014 retrying\\u2026';await sleep(1500);}});
-if(!r.ok)up.textContent='\\u2717 '+fl.name+' failed';
+{onRetry:async function(){ut.textContent=fl.name+' dropped \\u2014 retrying\\u2026';await sleep(1500);}});
+if(!r.ok)ut.textContent='\\u2717 '+fl.name+' failed';
 return r.ok;}
-document.getElementById('f').addEventListener('change',async function(e){
-var fs=[].slice.call(e.target.files);if(!fs.length)return;
-var ok=0,bad=0;
-for(var i=0;i<fs.length;i++){if(await uploadFile(fs[i]))ok++;else bad++;}
-if(!bad){location.reload();return;}
-e.target.value='';
-up.textContent=ok+' uploaded, '+bad+' failed \\u2014 pull to refresh';});
+var PEND=[],qbox=document.getElementById('q'),go=document.getElementById('go');
+function showQ(){qbox.hidden=!PEND.length;
+go.textContent='upload '+PEND.length+' ('+hum(PEND.reduce(function(n,f){return n+f.size;},0))+')';}
+document.getElementById('f').addEventListener('change',function(e){
+[].slice.call(e.target.files).forEach(function(f){
+if(!PEND.some(function(p){return p.name===f.name&&p.size===f.size&&p.lastModified===f.lastModified;}))PEND.push(f);});
+e.target.value='';showQ();});
+document.getElementById('clr').addEventListener('click',function(){PEND=[];showQ();});
+go.addEventListener('click',async function(){
+var fs=PEND.slice(),ok=0,left=[];qbox.hidden=true;
+for(var i=0;i<fs.length;i++){if(await uploadFile(fs[i]))ok++;else left.push(fs[i]);}
+if(!left.length){location.reload();return;}
+PEND=left;showQ();ut.textContent='+ add files';
+statusLater(ok+' uploaded, '+left.length+' failed \\u2014 tap upload to retry');});
 document.querySelectorAll('li:not(.dir):not(.empty)').forEach(function(li){
 var a=li.querySelector('a');if(!a)return;var lp=false,t;
 function start(){lp=false;t=setTimeout(function(){lp=true;del(a);},550);}
