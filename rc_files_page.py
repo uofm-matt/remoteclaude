@@ -102,20 +102,45 @@ var r=await resumeUpload(total,probe,send,
 {onRetry:async function(){ut.textContent=fl.name+' dropped \\u2014 retrying\\u2026';await sleep(1500);}});
 if(!r.ok)ut.textContent='\\u2717 '+fl.name+' failed';
 return r.ok;}
-var PEND=[],qbox=document.getElementById('q'),go=document.getElementById('go');
-function showQ(){qbox.hidden=!PEND.length;
+// SENDING is the batch in flight. One batch at a time, with the picker locked meanwhile: a
+// second loop over the same files interleaves PUTs on one target, and the server (one writer
+// per temp, no lock) truncates to the other loop's offset, so a file finishes with a gap.
+var PEND=[],SENDING=[],qbox=document.getElementById('q'),go=document.getElementById('go');
+var picker=document.getElementById('f');
+// pull-to-refresh (the shared overlay) asks first, and the delete reload waits, while a batch
+// sends: a reload would drop the batch and anything queued behind it
+window.rcBusy=function(){return SENDING.length>0;};
+function showQ(){qbox.hidden=!PEND.length||SENDING.length>0;
 go.textContent='upload '+PEND.length+' ('+hum(PEND.reduce(function(n,f){return n+f.size;},0))+')';}
-document.getElementById('f').addEventListener('change',function(e){
-[].slice.call(e.target.files).forEach(function(f){
-if(!PEND.some(function(p){return p.name===f.name&&p.size===f.size&&p.lastModified===f.lastModified;}))PEND.push(f);});
-e.target.value='';showQ();});
+// The share's disk is case-insensitive (APFS), so two names that differ only in case or
+// Unicode form are one file there.
+function key(f){return f.name.normalize('NFC').toLowerCase();}
+// One queue entry per name, because two would PUT the same /files/<name> and the second
+// would silently replace the first. A re-pick replaces the queued copy and says so (the
+// fix-and-retry path after a failure); a name already sending is refused, as is an empty
+// file (the upload policy never sends 0 bytes, so it would sit in the queue for good).
+function pick(f){
+if(!f.size)return '\\u2717 '+f.name+' is empty';
+var same=function(p){return key(p)===key(f);},was=PEND.filter(same);
+if(SENDING.some(same))return '\\u2717 '+f.name+' is uploading now';
+PEND=PEND.filter(function(p){return !same(p);});PEND.push(f);
+return was.some(function(p){return p.size!==f.size||p.lastModified!==f.lastModified;})?
+'\\u21bb '+f.name+' replaced the queued copy':'';}
+picker.addEventListener('change',function(e){
+var notes=[].slice.call(e.target.files).map(pick).filter(Boolean);
+e.target.value='';showQ();if(notes.length)statusLater(notes.join('; '));});
 document.getElementById('clr').addEventListener('click',function(){PEND=[];showQ();});
 go.addEventListener('click',async function(){
-var fs=PEND.slice(),ok=0,left=[];qbox.hidden=true;
-for(var i=0;i<fs.length;i++){if(await uploadFile(fs[i]))ok++;else left.push(fs[i]);}
-if(!left.length){location.reload();return;}
-PEND=left;showQ();ut.textContent='+ add files';
-statusLater(ok+' uploaded, '+left.length+' failed \\u2014 tap upload to retry');});
+if(SENDING.length||!PEND.length)return;
+SENDING=PEND;PEND=[];picker.disabled=true;showQ();
+var ok=0,left=[];
+try{for(var i=0;i<SENDING.length;i++){if(await uploadFile(SENDING[i]))ok++;else left.push(SENDING[i]);}}
+catch(e){left=left.concat(SENDING.slice(i));}  // a throw fails the rest, never wedges it
+// a pick that got past the locked picker is kept behind the failures, never dropped
+SENDING=[];picker.disabled=false;PEND=left.concat(PEND);
+if(!PEND.length){location.reload();return;}
+showQ();ut.textContent='+ add files';
+statusLater(left.length?ok+' uploaded, '+left.length+' failed \\u2014 tap upload to retry':ok+' uploaded');});
 document.querySelectorAll('li:not(.dir):not(.empty)').forEach(function(li){
 var a=li.querySelector('a');if(!a)return;var lp=false,t;
 function start(){lp=false;t=setTimeout(function(){lp=true;del(a);},550);}
@@ -130,8 +155,15 @@ if(IS_APP){download(a);return;}
 if(e.metaKey||e.ctrlKey||e.shiftKey||VIEWABLE.test(a.getAttribute('href')))return;  // native
 e.preventDefault();if(!BUSY)download(a);});});
 async function del(a){
-if(!confirm('Delete '+a.querySelector('.nm').textContent+'?'))return;
-try{await fetch(a.getAttribute('href'),{method:'DELETE'});location.reload();}catch(e){}}
+if(window.rcBusy()){statusLater('wait for the upload to finish');return;}
+var name=a.querySelector('.nm').textContent;
+if(!confirm('Delete '+name+'?'))return;
+try{var r=await fetch(a.getAttribute('href'),{method:'DELETE'});
+if(!r.ok){statusLater('\\u2717 could not delete '+name);return;}
+// a batch may have run while the DELETE was in flight: a reload would drop it or the
+// failures it re-queued, so drop just the row
+if(SENDING.length||PEND.length)a.closest('li').remove();else location.reload();}
+catch(e){statusLater('\\u2717 could not delete '+name);}}
 var UL=document.querySelector('ul');
 function getSort(){try{return JSON.parse(localStorage.getItem('rc_sort'))||{k:'t',d:-1}}catch(e){return{k:'t',d:-1}}}
 function applySort(){

@@ -363,15 +363,47 @@ class RouteTest(ServerCase):
         self.assertIn("--model claude-opus-5 --remote-control", newsession[-1])
 
     def test_launch_route_unknown_model_fails_with_allowed_list(self):
-        # a bad ?model= is rejected before any spawn; the reason names the allowed aliases
+        # a bad ?model= is rejected before any tmux call; the reason names what is accepted
         os.makedirs(os.path.join(rc_config.PARENT, "p"))
-        killed = []
-        os.kill = lambda pid, sig: killed.append((pid, sig))
+        calls = []
+        real = subprocess.run
+        subprocess.run = lambda cmd, **kw: (calls.append(cmd), real(cmd, **kw))[1]
+        self.responses = spawn_ok()
         status, body = self.get("/launch?proj=p&model=gpt-9&json=1")
         d = json.loads(body)
         self.assertEqual(d["status"], "failed")
         self.assertIn("unknown model 'gpt-9'", d["reason"])
-        self.assertIn("opus", d["reason"])  # the allowed aliases are listed
+        self.assertIn("haiku45", d["reason"])  # the aliases...
+        self.assertIn("claude-fable-5-1", d["reason"])  # ...and the full IDs it accepts
+        self.assertNotIn("(or full IDs)", d["reason"])  # no promise it can't keep
+        self.assertEqual([c for c in calls if c and c[0] == rc_tmux.TMUX], [])
+
+    def test_create_route_starts_on_the_picked_model(self):
+        calls = []
+        real = subprocess.run
+        subprocess.run = lambda cmd, **kw: (calls.append(cmd), real(cmd, **kw))[1]
+        self.responses = spawn_ok()
+        d = json.loads(self.get("/create?proj=newp&model=opus")[1])
+        self.assertEqual((d["status"], d["launch"]), ("created", "launched"))
+        newsession = next(c for c in calls if "new-session" in " ".join(map(str, c)))
+        self.assertIn("--model opus --remote-control", newsession[-1])
+
+    def test_create_route_on_an_existing_project_says_the_model_was_not_applied(self):
+        os.makedirs(os.path.join(rc_config.PARENT, "newp"))
+        d = json.loads(self.get("/create?proj=newp&model=opus")[1])
+        self.assertEqual(d["status"], "exists")
+        self.assertIn("model not applied", d["note"])
+        self.assertNotIn("note", json.loads(self.get("/create?proj=newp")[1]))
+
+    def test_create_route_refuses_an_unknown_model_before_making_anything(self):
+        calls = []
+        real = subprocess.run
+        subprocess.run = lambda cmd, **kw: (calls.append(cmd), real(cmd, **kw))[1]
+        d = json.loads(self.get("/create?proj=newp&model=gpt-9")[1])
+        self.assertEqual(d["status"], "failed")
+        self.assertIn("unknown model 'gpt-9'", d["reason"])
+        self.assertFalse(os.path.exists(os.path.join(rc_config.PARENT, "newp")))
+        self.assertEqual(calls, [])  # no git init, no tmux
 
     def test_launch_already_with_model_notes_it_was_not_applied(self):
         # an "already" answer never switches a live session's model; it says how to switch

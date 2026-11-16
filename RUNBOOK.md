@@ -185,8 +185,9 @@ SIGTERMed any desktop claude on the project before a resumed launch; it was reti
 Every launch passes `--model`, fresh and resume alike: `RC_MODEL` (default
 `claude-sonnet-5-5`, Sonnet 5.5) unless the request names another. A resumed thread otherwise keeps the
 model it last ran on, and `--model` overrides that (verified 2026-09-19), so without the
-pin a session drifts. `/launch?model=` (or the picker's "launch on" dropdown) takes
-`sonnet`, `opus`, `haiku` and `fable` (bare family names, so the CLI picks the latest in each), the pinned `sonnet55`, `sonnet5` (the previous Sonnet), `opus55` and `opus5` (the previous Opus), or a full ID from the allowlist in `rc_settings.py`;
+pin a session drifts. `/launch?model=` takes (the picker's "launch on" dropdown offers a
+subset of these)
+`sonnet`, `opus`, `haiku` and `fable` (bare family names, so the CLI picks the latest in each), the pinned `sonnet55`, `sonnet5` (the previous Sonnet), `opus55`, `opus5` (the previous Opus), `haiku45` and `fable51` (the previous Haiku and Fable), or one of the full IDs those name; `/create` takes the same `model=`;
 only those IDs ever reach the claude argv, and anything else returns `failed` listing the
 allowed values before anything spawns. A model requested for an already-live project is
 not applied (`already` carries a note); `/stop` then `/launch` to switch. `/status`
@@ -324,9 +325,13 @@ Android share target (`UploadActivity`/`UploadLogic`). Change one, check the oth
   client backs down to `have`.
 - A dropped connection keeps the partial on disk for the next resume; only finalize or
   the sweep removes it.
-- Single-writer assumption: clients upload sequentially (one PUT in flight per
-  target + id), so the temp needs no lock. A concurrent overlap could corrupt only the
-  partial; the finalized file stays atomic regardless.
+- Single-writer assumption: the temp has no lock. The files page sends one batch at a
+  time, one file at a time, with the picker locked while it sends, so a single page never
+  overlaps itself. Two clients resuming the same file at once (two tabs, phone and Mac)
+  still can: each truncates the temp to its own offset, and the file can finalize with a
+  zero gap while reporting done. Known and tracked in TODO.md; a refuse-the-second-writer
+  lock was tried and dropped, because a half-open first connection then blocked the
+  phone's own resume until the 60 s read timeout.
 - Sweep: partials with no writes for 6 h are deleted (an interrupted upload that never
   resumed).
 

@@ -129,7 +129,7 @@ class Handler(BaseHTTPRequestHandler):
             case "/status":
                 return self._json(rc_sessions.status_payload())
             case "/create":
-                return self._create(q.get("proj", [""])[0])
+                return self._create(q.get("proj", [""])[0], q.get("model", [""])[0])
             case "/addroot":
                 return self._addroot(q.get("path", [""])[0])
             case "/settings":
@@ -141,15 +141,23 @@ class Handler(BaseHTTPRequestHandler):
             case _:
                 self._send(404, b"not found")
 
-    def _create(self, proj: str):
-        """Make the project, then launch it — one tap on the phone's "+ new" row."""
+    def _create(self, proj: str, want_model: str):
+        """Make the project, then launch it on the picked model — one tap on the phone's
+        "+ new" row. A bad model is refused before anything is made on disk."""
+        if (model := rc_settings.resolve_model(want_model)) is None:
+            cfg.log_event("create", proj, "failed")
+            reason = rc_settings.unknown_model_reason(want_model)
+            return self._json({"status": "failed", "proj": proj, "reason": reason})
         status, reason = rc_sessions.create(proj)
         cfg.log_event("create", proj, status)
         payload = {"status": status, "proj": proj}
         if reason:
             payload["reason"] = reason
+        # nothing launches for an existing project, as with /launch's "already"
+        if status == "exists" and want_model:
+            payload["note"] = "model not applied; the project already exists"
         if status == "created":
-            lstatus, lreason = rc_sessions.launch(proj)
+            lstatus, lreason = rc_sessions.launch(proj, model)
             cfg.log_event("launch", proj, lstatus)
             payload["launch"] = lstatus
             if lreason:
@@ -197,11 +205,7 @@ class Handler(BaseHTTPRequestHandler):
             want_model = q.get("model", [""])[0]  # optional per-launch model; "" -> pin
             model = rc_settings.resolve_model(want_model)
             if model is None:  # never pass an unrecognized value through to argv
-                allowed = " ".join(sorted(rc_settings.MODEL_ALIASES))
-                status, reason = (
-                    "failed",
-                    f"unknown model {want_model!r}; allowed: {allowed} (or full IDs)",
-                )
+                status, reason = "failed", rc_settings.unknown_model_reason(want_model)
             else:
                 status, reason = rc_sessions.launch(proj, model)
         cfg.log_event(path[1:], proj, status)
@@ -338,10 +342,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def _drain_body(self, tmp: str, offset: int, length: int, target: str) -> int:
         """Stream length bytes of the request body into tmp at offset; returns how many
-        bytes were NOT written. Single-writer assumption: the sequential (await-per-file)
-        browser/app clients never run two PUTs to the same target+id concurrently, so the
-        .rcpart needs no lock. An overlap would corrupt only the partial (reclaimed by the
-        sweep) — os.replace keeps the finalized file atomic regardless."""
+        bytes were NOT written. Single-writer assumption: one page sends one file at a time,
+        so the .rcpart has no lock. Two clients resuming the same file at once (two tabs, phone
+        and Mac) each truncate it to their own offset and can finalize a file with a gap while
+        reporting done; a known gap, tracked in TODO.md, not reachable from a single page."""
         remaining = length
         try:
             with open(tmp, "r+b" if rc_share.have(tmp) else "wb") as f:
