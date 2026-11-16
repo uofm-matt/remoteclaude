@@ -2,6 +2,30 @@
 
 Human-facing chronological record; newest first. One entry per change — what and why.
 
+- 2026-11-15: Files-page upload queue fixed, after the gate on e1b2767...main. One batch runs at a
+  time: the picker is locked and the queue hidden while it sends, a second tap does nothing, a
+  throw fails the rest of the batch instead of wedging the page, a stray pick is kept behind the
+  failures instead of being reloaded away, and pull-to-refresh asks before stopping an upload. A
+  delete is refused while a batch sends, checks the server's answer (a refused delete keeps its
+  row), and never reloads away a queue. One queue entry per name, folded the way the share's case-insensitive disk
+  folds it: a re-pick replaces the queued copy and says so, a name that is sending is refused, and
+  so is an empty file. Why: a second tap ran two PUT loops on one file and the server finalized it
+  with a 131,072-byte zero gap while reporting done (reproduced against the real handler); late
+  picks were silently lost; a same-name file overwrote the first; an empty file stuck in the
+  queue. tests/test_files_queue.py drives the real page script under node
+  (tests/js/files_page_driver.cjs); 7 of its 10 tests fail on the old page, and it kills 19
+  planted mutants. Not fixed: two clients resuming one file at once can still corrupt it on the
+  server (RUNBOOK, TODO.md); the `_drain_body` docstring that said they could not is corrected.
+  The Android app's reload on every resume (MainActivity.onResume) still drops a batch; the
+  partial survives, so re-picking resumes it.
+- 2026-11-15: `/create` takes `model=` like `/launch` and the page's create-and-start sends the
+  picker's choice; an unknown model is refused before anything is made, and an existing project
+  carries a "model not applied" note as `/launch`'s already does. `haiku45` and `fable51`
+  pin the previous Haiku and Fable, so every family keeps its older model reachable. The refusal
+  now lists the full IDs it accepts instead of promising "(or full IDs)". Why: a new project
+  always started on the pin whatever the picker said, and 05dbd86 dropped the Haiku 4.5 and
+  Fable 5.1 pins while keeping Sonnet's and Opus's. Both pinned IDs answered a real call
+  (modelUsage) before being added.
 - 2026-11-15: Launcher family aliases `sonnet`, `opus`, `haiku` and `fable` now pass the bare name to the
   claude CLI, so the CLI's own alias picks the newest model in that family and the table needs no
   bump when one ships. Pinned aliases remain for exact versions: `sonnet55`, `sonnet5`, `opus55`, `opus5`
