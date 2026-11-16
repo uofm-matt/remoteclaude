@@ -81,9 +81,13 @@ class OrchestrationTest(MockedToolsCase):
     def test_resolve_model_aliases_ids_and_unknown(self):
         # a short alias resolves to the full ID; a full ID passes through; empty -> the pin;
         # anything else is None so the route can reject it rather than pass free text to argv
-        self.assertEqual(rc_settings.resolve_model("opus"), "claude-opus-5")
-        # sonnet tracks the pin; the previous Sonnet stays reachable by its own alias
-        self.assertEqual(rc_settings.resolve_model("sonnet"), "claude-sonnet-5-5")
+        self.assertEqual(rc_settings.resolve_model("opus"), "opus")
+        self.assertEqual(rc_settings.resolve_model("opus5"), "claude-opus-5")
+        self.assertEqual(
+            rc_settings.resolve_model("claude-opus-5-5"), "claude-opus-5-5"
+        )
+        # bare family names pass to the CLI (latest); older models stay reachable by pinned aliases
+        self.assertEqual(rc_settings.resolve_model("sonnet"), "sonnet")
         self.assertEqual(rc_settings.resolve_model("sonnet55"), "claude-sonnet-5-5")
         self.assertEqual(rc_settings.resolve_model("sonnet5"), "claude-sonnet-5")
         self.assertEqual(

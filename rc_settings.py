@@ -22,15 +22,20 @@ RESUME = os.environ.get("RC_RESUME", "continue")  # continue | fork | off
 # overrides it), so without this a resumed thread silently drifts off the pinned model.
 # Sonnet 5.5 since 2026-09-30 (same $2/$10 price and 1M window as Sonnet 5).
 MODEL = os.environ.get("RC_MODEL", "claude-sonnet-5-5")
-# The models a /launch?model= request may pick. Short aliases map to full IDs; only these
-# full IDs ever reach the claude argv (a request value is never passed through as free text).
+# The models a /launch?model= request may pick. The bare family names (sonnet, opus, haiku,
+# fable) go to the claude CLI as-is, so the CLI's own alias picks the newest model in that
+# family and nothing here needs bumping (verified 2026-11-15: opus -> claude-opus-5-5,
+# fable -> claude-fable-5-2). The numbered aliases pin an exact older ID. Only these values
+# ever reach the claude argv (a request value is never passed through as free text).
 MODEL_ALIASES = {
-    "sonnet": "claude-sonnet-5-5",
+    "sonnet": "sonnet",
+    "opus": "opus",
+    "haiku": "haiku",
+    "fable": "fable",
     "sonnet55": "claude-sonnet-5-5",
     "sonnet5": "claude-sonnet-5",
-    "opus": "claude-opus-5",
-    "fable": "claude-fable-5-1",
-    "haiku": "claude-haiku-4-5-20251001",
+    "opus55": "claude-opus-5-5",
+    "opus5": "claude-opus-5",
 }
 MODELS = frozenset(MODEL_ALIASES.values())
 
