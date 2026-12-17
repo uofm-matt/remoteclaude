@@ -70,6 +70,16 @@ class GitStateTest(unittest.TestCase):
         self._proj("plain")
         self.assertIsNone(rc_git._git_state("plain"))  # a bare dir isn't a work tree
 
+    def test_a_branch_name_that_is_not_utf8_does_not_raise(self):
+        # git prints a branch name as raw bytes; strict decoding raised out of /status and
+        # the page for every project. A stand-in git prints the bytes on every platform.
+        fake = Path(self.tmp, "git")
+        fake.write_text("#!/bin/sh\nprintf '# branch.head \\377bad\\n'\n")
+        fake.chmod(0o755)
+        self._proj("odd")
+        rc_config.GIT = str(fake)
+        self.assertEqual(rc_git._git_state("odd")["b"], "\ufffdbad")
+
     def test_git_state_missing_git_is_none_not_crash(self):
         self._git_repo("repo")
         # simulate the missing binary under launchd PATH

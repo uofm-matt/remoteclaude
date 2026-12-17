@@ -102,6 +102,19 @@ class HookTest(unittest.TestCase):
         self._hook({"hook_event_name": "SessionEnd", "session_id": "s1"})
         self.assertFalse(f.exists())  # SessionEnd removes the file
 
+    def test_a_subagent_or_compact_does_not_end_the_turn(self):
+        def fire(ev, **extra):
+            self._hook(
+                {"hook_event_name": ev, "session_id": "s2", "cwd": "/p", **extra}
+            )
+            return json.loads((self.tmp / "s2.json").read_text())["state"]
+
+        self.assertEqual(fire("UserPromptSubmit"), "working")
+        self.assertEqual(fire("SubagentStop"), "working")  # the turn is still going
+        self.assertEqual(fire("SessionStart", source="compact"), "working")
+        self.assertEqual(fire("SessionStart", source="startup"), "idle")
+        self.assertEqual(fire("SubagentStop"), "idle")  # and it never starts one
+
     def test_hook_command_and_settings_merge_are_single_sourced(self):
         # BOTH the command string and the settings.json merge/removal live once in
         # rc_state_hook; the scripts only call its CLI, so uninstall can't drift from install

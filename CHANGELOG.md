@@ -2,6 +2,18 @@
 
 Human-facing chronological record; newest first. One entry per change — what and why.
 
+- 2026-12-16: Status correctness (bug hunt sessions-2, sessions-3, ops-5, http-3, frontend-5, half
+  of sessions-5). Why: the TTL cache read a cached None as a miss, so every non-repo project
+  forked git on each 5 s poll; a branch name that is not UTF-8 raised out of /status and the page
+  for every project (git output now decodes with replacement); SubagentStop and a compact's
+  SessionStart painted a running turn idle, so the hook leaves the state alone for them (only
+  Stop ends a turn); the page counted a 404 reply with no `status` as a launch or a close, and
+  rebuilt and re-sorted its rows on every poll, even under a finger, so a tap could hit another
+  project. tests/test_launcher_page.py runs the page script under node for the last two.
+  Panel (gpt-5.6-sol, grok-4.6, gemini-3.1-pro) found the unchanged-poll shortcut could hide a
+  launch the server never confirmed, and that one lifted finger of two ended the touch guard; a
+  user action now clears the shortcut, touches are counted, and the guard expires after 8 s if a
+  touchend never comes. One Claude lead refuted: only the hook reads EVENT_STATE.
 - 2026-12-16: Share hardening (bug hunt share-2, share-4, share-5, share-6, share-8, frontend-3,
   sessions-6, http-7, part of http-5). Why: an uploaded .html or .svg ran script in the
   launcher's own origin, where it could read cookie-authenticated routes, so files now carry
