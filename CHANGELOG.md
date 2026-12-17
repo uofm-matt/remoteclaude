@@ -2,6 +2,8 @@
 
 Human-facing chronological record; newest first. One entry per change — what and why.
 
+- 2026-12-16: Recorded the bug hunt's 35 open findings in TODO.md and its one refuted claim in
+  .claude/refutations.md. Why: the report lives in an untracked folder.
 - 2026-11-15: Files-page upload queue fixed, after the gate on e1b2767...main. One batch runs at a
   time: the picker is locked and the queue hidden while it sends, a second tap does nothing, a
   throw fails the rest of the batch instead of wedging the page, a stray pick is kept behind the
