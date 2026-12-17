@@ -26,6 +26,7 @@ font-weight:600;text-transform:uppercase}
 .authbar{display:none;margin:0 0 10px;padding:9px 12px;border-radius:9px;
 background:var(--red);color:#fff;font-size:12px;line-height:1.35}
 .authbar.show{display:block}
+.ver{margin-top:8px;font:11px ui-monospace,monospace;color:var(--mut)}
 .setpanel{margin:0 0 10px;padding:10px 12px;border-radius:9px;background:var(--panel);
 border:1px solid var(--bd);font-size:12px;line-height:1.5}
 .setpanel label{display:flex;align-items:center;gap:9px;color:var(--fg);cursor:pointer}
@@ -95,6 +96,7 @@ text-align:center}
 <div id=settingsPanel class=setpanel style=display:none>
 <label><input type=checkbox id=tgFork> Fork the conversation on resume (branch, not continue)</label>
 <label><input type=checkbox id=tgWorktree> Isolate each session in its own git worktree</label>
+<div class=ver id=ver></div>
 </div>
 <div id=authbar class=authbar></div>
 <div class=qrow><input id=q placeholder="filter projects&hellip;" autocomplete=off
@@ -271,8 +273,14 @@ async function poll(){
 }
 function syncSettings(){$('#tgFork').checked=!!SETTINGS.fork;$('#tgWorktree').checked=!!SETTINGS.worktree;
   $('#tgFork').disabled=!!SETTINGS.worktree;}  // worktree launches fresh, so fork can't apply
+// Which builds are talking: the Android app names its own in the user agent (a build from
+// before 2026-12-16 says "1"), and /version is the launcher's source stamp.
+const APPVER=(navigator.userAgent.match(/rc-launcher-app\\/([\\w.-]+)/)||[])[1];
+async function showVersions(){
+  let v='?';try{v=(await (await fetch('/version')).json()).version;}catch(e){}
+  $('#ver').textContent=(APPVER?'app '+APPVER+' \\u00b7 ':'')+'launcher '+v;}
 $('#settingslink').onclick=e=>{e.preventDefault();
-  const p=$('#settingsPanel');p.style.display=p.style.display==='none'?'block':'none';};
+  const p=$('#settingsPanel');p.style.display=p.style.display==='none'?'block':'none';showVersions();};
 async function setToggle(name,on){
   LASTPOLL='';
   try{const r=await fetch('/settings?name='+name+'&on='+(on?1:0));const j=await r.json();

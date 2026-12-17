@@ -13,8 +13,13 @@ android {
         targetSdk = 34
         // CI stamps each build so two APKs can be told apart (the token dialog shows both):
         // the workflow run number, which only rises, and the commit it was built from.
-        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
-        versionName = System.getenv("GITHUB_SHA")?.take(7) ?: "local"
+        // versionName reads "<build>-<commit>", e.g. 35-0b0a070: the number says which of two
+        // builds is newer, the commit says what is in it. It is in the settings panel of the
+        // launcher page (via the user agent), on the "can't reach" screen, and in Android's
+        // App info.
+        val build = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+        versionCode = build
+        versionName = System.getenv("GITHUB_SHA")?.let { "$build-${it.take(7)}" } ?: "local"
         // No token is ever baked into the APK: the repo is public and CI artifacts are
         // world-downloadable, so the app asks once and keeps it in prefs (stable signing
         // preserves that across updates). CI guards that no token can sneak back in.

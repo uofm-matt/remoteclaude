@@ -2,6 +2,10 @@
 
 Human-facing chronological record; newest first. One entry per change — what and why.
 
+- 2026-12-16: The Android app has a visible version. Why: two builds could not be told apart on
+  the phone. versionName is now `<build>-<commit>` (the CI run number, then the short SHA). It
+  shows in the launcher page's settings panel next to the launcher's own build stamp (the app
+  sends it in its user agent), on the app's "can't reach" screen, and in Android's App info.
 - 2026-12-16: Android app fixes (bug hunt android-1 to android-8, frontend-6). Why: a blob: link
   reached DownloadManager and killed the app (non-http links are now refused with a toast, and
   enqueue is guarded); downloads were saved under a name guessed from the Content-Type, so

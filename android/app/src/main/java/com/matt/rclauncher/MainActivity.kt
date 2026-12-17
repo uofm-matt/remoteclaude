@@ -74,7 +74,9 @@ class MainActivity : Activity() {
             settings.domStorageEnabled = true
             // The files page keys on this tag: in the app the native DownloadManager saves
             // a tapped file and we report completion back into the page (see onDownloadDone).
-            settings.userAgentString = settings.userAgentString + " rc-launcher-app/1"
+            // The token after the slash is this build's version, which the page shows.
+            settings.userAgentString =
+                settings.userAgentString + " rc-launcher-app/${BuildConfig.VERSION_NAME}"
             // Route the page's <input type=file> (the /files upload button) to a
             // system file picker; without this the input does nothing in a WebView.
             webChromeClient = object : WebChromeClient() {
@@ -203,7 +205,7 @@ class MainActivity : Activity() {
         }
         AlertDialog.Builder(this)
             .setTitle("Launcher token")
-            .setMessage("Paste the token (cat ~/.config/rc-launcher/token on the Mac), or the full launcher URL if the host isn't $host. If it stops working, long-press the \"can't reach\" screen to re-enter it.\n\nbuild ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+            .setMessage("Paste the token (cat ~/.config/rc-launcher/token on the Mac), or the full launcher URL if the host isn't $host. If it stops working, long-press the \"can't reach\" screen to re-enter it.\n\napp ${BuildConfig.VERSION_NAME}")
             .setView(field)
             .setPositiveButton("Connect") { _, _ ->
                 val t = field.text.toString().trim()
@@ -301,6 +303,7 @@ li{margin:5px 0}
 <div class=ico>&#128246;&#10060;</div>
 <h1>Can't reach Remote Control</h1>
 <div class=host>$host</div>
+<div class=host>app ${BuildConfig.VERSION_NAME}</div>
 <ul>
 <li>On the same Wi-Fi as the Mac, or Tailscale connected?</li>
 <li>Is the launcher running on the Mac?</li>
