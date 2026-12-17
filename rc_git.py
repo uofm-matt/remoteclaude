@@ -23,12 +23,11 @@ def _git(path: str, *args: str, text: bool = True, **kw) -> subprocess.Completed
     callers that only read the
     return code: decoding is strict, and an undecodable byte in git's stderr would
     otherwise raise out of an unguarded launch()."""
-    return subprocess.run(
-        [cfg.GIT, "--no-optional-locks", "-C", path, *args],
-        capture_output=True,
-        text=text,
-        **kw,
-    )
+    argv = [cfg.GIT, "--no-optional-locks", "-C", path, *args]
+    if not text:
+        return subprocess.run(argv, capture_output=True, text=False, **kw)
+    # errors=: a branch name or message that is not UTF-8 must not raise out of /status
+    return subprocess.run(argv, capture_output=True, text=True, errors="replace", **kw)
 
 
 def _git_state(proj: str) -> dict | None:

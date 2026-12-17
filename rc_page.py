@@ -194,6 +194,7 @@ function authBar(){
   else{a.className='auth warn';a.textContent='\\u2026 login ?';b.classList.remove('show');}
 }
 async function go(n){
+  LASTPOLL='';
   if(Date.now()<noTap||STARTING.has(n))return;
   // shown as running or as external RC = already live; a desk-badged row (desk beats ext)
   // still calls /launch, which returns "already (desk)" and guides to stop-first below
@@ -204,7 +205,7 @@ async function go(n){
     const r=await fetch('/launch?json=1&proj='+encodeURIComponent(n)+(mv?'&model='+mv:''));
     const j=await r.json();
     STARTING.delete(n);
-    if(j.status==='failed'){render();toast('\\u2717 '+n+': '+(j.reason||'failed to start'));return;}
+    if(j.status==='failed'||!j.status){render();toast('\\u2717 '+n+': '+(j.reason||j.error||'failed to start'));return;}
     // idempotent launch: an existing session (tmux/extrc/desk) is kept, not replaced.
     // Record the kind so the row shows its \\u2715 immediately (else the toast points at a
     // stop control that wouldn't appear until the next 5s poll populates the set).
@@ -218,18 +219,20 @@ async function go(n){
   }catch(e){STARTING.delete(n);render();toast('failed: '+n);}
 }
 async function stopSess(n,kind){
+  LASTPOLL='';
   toast('closing '+n+'\\u2026');
   try{
     const q=kind==='desk'?'&desk=1':'';  // ext folds into plain /stop; only desk is explicit
     const r=await fetch('/stop?json=1&proj='+encodeURIComponent(n)+q);
     const j=await r.json();
-    if(j.status==='failed'){render();toast('\\u2717 '+n+': '+(j.reason||'still running'));return;}
+    if(j.status==='failed'||!j.status){render();toast('\\u2717 '+n+': '+(j.reason||j.error||'still running'));return;}
     if(kind==='desk')DESK.delete(n);else if(kind==='ext')EXT.delete(n);else RUNNING.delete(n);
     render();
     toast(j.status==='idle'?n+' was already closed':'\\u2715 closed '+n);
   }catch(e){toast('failed to close '+n);}
 }
 async function createProj(n){
+  LASTPOLL='';
   if(STARTING.has(n))return;
   STARTING.add(n);if(!PROJECTS.includes(n))PROJECTS.push(n);
   $('#q').value=n;render();
@@ -249,9 +252,18 @@ async function createProj(n){
     else toast('\\u2713 created & started '+n+(mv?' on '+mv:''));
   }catch(e){STARTING.delete(n);drop();render();toast('failed: '+n);}
 }
+// a poll that lands mid-touch, or says what the last one did, rebuilds nothing: render()
+// re-sorts, and rows that move under a finger send the tap to another project
+// A user action rewrites the local state before the server confirms it, so it clears LASTPOLL
+// and the next poll always reconciles. TOUCHED goes stale after 8 s in case a touchend never
+// arrives (a native dialog opened mid-press).
+let TOUCHED=0,LASTPOLL='';
+addEventListener('touchstart',()=>{TOUCHED=Date.now();},{passive:true});
+['touchend','touchcancel'].forEach(t=>addEventListener(t,e=>{TOUCHED=e.touches.length?Date.now():0;},{passive:true}));
 async function poll(){
   try{
     const r=await fetch('/status');const j=await r.json();
+    const sig=JSON.stringify(j);if((TOUCHED&&Date.now()-TOUCHED<8000)||sig===LASTPOLL)return;LASTPOLL=sig;
     RUNNING.clear();j.running.forEach(n=>RUNNING.add(n));
     STATES=j.states||{};DESK=new Set(j.desk||[]);EXT=new Set(j.extrc||[]);GITSTATES=j.git||GITSTATES;
     LOGIN=j.login;if(j.settings){SETTINGS=j.settings;syncSettings();}authBar();render();
@@ -262,6 +274,7 @@ function syncSettings(){$('#tgFork').checked=!!SETTINGS.fork;$('#tgWorktree').ch
 $('#settingslink').onclick=e=>{e.preventDefault();
   const p=$('#settingsPanel');p.style.display=p.style.display==='none'?'block':'none';};
 async function setToggle(name,on){
+  LASTPOLL='';
   try{const r=await fetch('/settings?name='+name+'&on='+(on?1:0));const j=await r.json();
     if(j.status!=='set'){toast('\\u2717 '+(j.reason||j.status||'failed'));syncSettings();return;}
     SETTINGS[name]=on;toast('\\u2713 '+name+' '+(on?'on':'off'));
