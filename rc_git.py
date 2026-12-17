@@ -5,6 +5,7 @@ tree you edit locally — so both calls are bounded (a timeout on status, a TTL 
 front of it) rather than allowed to hold a page worker.
 """
 
+import contextlib
 import os
 import subprocess
 import time
@@ -76,6 +77,13 @@ def git_states(projs: list[str] | None = None) -> dict[str, dict]:
         return {p: s for p, s in zip(projs, ex.map(git_state, projs), strict=True) if s}
 
 
+def init(path: str) -> None:
+    """`git init` for a new project, best-effort: without git the directory and its
+    CLAUDE.md still stand and the session launches anyway."""
+    with contextlib.suppress(OSError):
+        subprocess.run([cfg.GIT, "init", "-q"], cwd=path, capture_output=True)
+
+
 def snapshot(proj: str) -> str | None:
     """Non-destructive git checkpoint before a remote turn can touch the tree.
 
@@ -87,11 +95,16 @@ def snapshot(proj: str) -> str | None:
     if not os.environ.get("RC_SNAPSHOT"):
         return None
     path = cfg.project_dir(proj)
-    if _git(path, "rev-parse", "--is-inside-work-tree", text=False).returncode != 0:
+    try:
+        if _git(path, "rev-parse", "--is-inside-work-tree", text=False).returncode:
+            return None
+        sha = _git(path, "stash", "create").stdout.strip()
+        if not sha:
+            return None
+        ref = f"refs/rc-snapshots/{proj}/{int(time.time())}"
+        _git(path, "update-ref", "-m", f"rc-snapshot {proj}", ref, sha, text=False)
+    # git missing under launchd's minimal PATH: launch without a checkpoint. Only that: a
+    # full or read-only disk still raises, so a turn never starts on a failed checkpoint
+    except FileNotFoundError:
         return None
-    sha = _git(path, "stash", "create").stdout.strip()
-    if not sha:
-        return None
-    ref = f"refs/rc-snapshots/{proj}/{int(time.time())}"
-    _git(path, "update-ref", "-m", f"rc-snapshot {proj}", ref, sha, text=False)
     return ref

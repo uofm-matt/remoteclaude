@@ -22,11 +22,12 @@ import os
 import shutil
 import sys
 import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlsplit
 
 import rc_config as cfg
 import rc_desk
+import rc_http
 import rc_sessions
 import rc_settings
 import rc_share
@@ -38,7 +39,7 @@ def _is_files(path: str) -> bool:
     return path == "/files" or path.startswith("/files/")
 
 
-class Handler(BaseHTTPRequestHandler):
+class Handler(rc_http.SafeHandler):
     # HTTP/1.1 keep-alive so a chunked upload reuses ONE connection (a single TCP
     # slow-start) instead of a fresh handshake + slow-start per chunk — the difference
     # between ~line-rate and a per-chunk ramp. Every response sets Content-Length, which
@@ -302,14 +303,6 @@ class Handler(BaseHTTPRequestHandler):
         ):
             shutil.copyfileobj(f, self.wfile, 65536)
 
-    @staticmethod
-    def _uint(raw: str | None, default: int) -> int | None:
-        """An optional non-negative-int header: the default when absent, None when
-        present-but-invalid (negative, non-numeric, empty) so the caller can 400."""
-        if raw is None:
-            return default
-        return int(raw) if raw.isdigit() else None
-
     def _upload(self, path: str):
         """Write or RESUME an upload into SHARE. Bytes stream into a .rcpart temp at
         X-Rc-Offset; the partial is KEPT across interruptions so a dropped upload
@@ -322,14 +315,13 @@ class Handler(BaseHTTPRequestHandler):
         folder = os.path.dirname(target)
         if not rc_share.within_share(folder) or not os.path.isdir(folder):
             return self._json_error(404, "no such folder", close=True)
-        length = self.headers.get("Content-Length")
-        if length is None or not length.isdigit():
+        length = rc_http.uint(self.headers.get("Content-Length"), -1)
+        if length is None or length < 0:
             return self._json_error(411, "length required", close=True)
-        length = int(length)
-        offset = self._uint(self.headers.get("X-Rc-Offset"), 0)
+        offset = rc_http.uint(self.headers.get("X-Rc-Offset"), 0)
         if offset is None:
             return self._json_error(400, "bad offset", close=True)
-        total = self._uint(self.headers.get("X-Rc-Total"), offset + length)
+        total = rc_http.uint(self.headers.get("X-Rc-Total"), offset + length)
         if total is None or total <= 0 or total < offset:
             return self._json_error(400, "bad total", close=True)
         have = rc_share.have(tmp)
