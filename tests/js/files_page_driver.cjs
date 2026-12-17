@@ -28,16 +28,36 @@ function page(opts = {}) {
       setTimeout(() => {
         server.active[u]--;
         if (opts.failPut && opts.failPut(u)) { this.status = 500; this.onload(); return; }
-        server.have[u] = +this.h['X-Rc-Offset'] + blob.size;
-        this.status = 200; this.onload();
+        const total = +this.h['X-Rc-Total'];
+        // a short write: the server still says 200, with what it actually holds
+        if (!(opts.short && opts.short(u))) server.have[u] = +this.h['X-Rc-Offset'] + blob.size;
+        const have = server.have[u] || 0;
+        this.status = 200;
+        this.responseText = JSON.stringify(
+          have >= total ? { ok: true, done: true } : { ok: true, done: false, have });
+        this.onload();
       }, 20);
     }
   }
+  // listing rows the page wires its tap handlers to, one per name in opts.files
+  const clicks = {};
+  const listing = (opts.files || []).map((name) => {
+    const a = {
+      addEventListener(t, f) { if (t === 'click') clicks[name] = f; },
+      querySelector: () => ({ textContent: name }), getAttribute: () => '/files/' + name,
+    };
+    return { querySelector: () => a };
+  });
+  const tap = (name) => {  // true when the page took the tap over from the browser
+    let taken = false;
+    clicks[name]({ preventDefault() { taken = true; } });
+    return taken;
+  };
   const ctx = {
-    console, Promise, JSON, Math, parseInt, clearTimeout, encodeURIComponent,
+    console, Promise, JSON, Math, parseInt, clearTimeout, encodeURIComponent, TextEncoder,
     // long timers (status auto-clear, retry backoff) never fire, so the run ends promptly
     setTimeout: (f, ms) => (ms >= 1000 ? 0 : setTimeout(f, ms)),
-    navigator: { userAgent: 'test' },
+    navigator: { userAgent: opts.ua || 'test' },
     localStorage: { getItem: () => null, setItem() {} },
     location: { reload() { log.reloads++; } },
     confirm: () => { log.confirms++; return !!opts.confirm; },
@@ -51,7 +71,7 @@ function page(opts = {}) {
       return { ok: true, headers: { get: () => String(server.have[url] || 0) } };
     },
     document: {
-      getElementById: el, querySelectorAll: () => [], querySelector: () => el('ul'),
+      getElementById: el, querySelectorAll: (sel) => (sel === 'li:not(.dir):not(.empty)' ? listing : []), querySelector: () => el('ul'),
       createElement: () => el('x' + Math.random()), scrollingElement: { scrollTop: 0 },
       body: { appendChild() {} },
     },
@@ -79,7 +99,7 @@ function page(opts = {}) {
     closest: () => ({ remove() { removed.push(name); } }),
   });
   const del = (name) => ctx.del(row(name));
-  return { ctx, pick, upload, pull, view, del, removed, log };
+  return { ctx, pick, upload, pull, view, del, removed, log, tap };
 }
 const file = (name, size, mtime = 1) => ({
   name, size, lastModified: mtime, slice: (a, b) => ({ size: b - a }),
@@ -177,5 +197,23 @@ const report = (name, v) => console.log(JSON.stringify({ name, ...v }));
     p.pick([file('a.bin', 1000)]);
     await p.upload();
     report('success', p.view());
+  }
+  {  // the server stores nothing but answers 200: a failure, and the retries end
+    const p = page({ short: () => true });
+    p.pick([file('a.bin', 1000)]);
+    await p.upload();
+    report('short_write', p.view());
+  }
+  {  // 236 bytes of name leaves no room for the temp's suffix
+    const p = page();
+    p.pick([file('n'.repeat(231) + '.bin', 10), file('\u00e9'.repeat(116) + '.bin', 10)]);
+    report('long_name', p.view());
+  }
+  {  // who handles a tap on a file the browser can't show
+    const taken = (ua) => page({ ua, files: ['a.zip'] }).tap('a.zip');
+    report('tap', {
+      browser: taken('Mozilla/5.0 (Linux; Android 15) Chrome/130'),
+      old_app: taken('Mozilla/5.0 (Linux; Android 15; wv) Chrome/130'),
+    });
   }
 })();

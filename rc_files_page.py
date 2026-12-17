@@ -57,6 +57,9 @@ var REL=__REL__,ut=document.getElementById('ut'),st=document.getElementById('st'
 // the app calls rcDownloadDone() when it finishes. Elsewhere the page fetches the bytes
 // itself so it can show progress and confirm, then hands them to a download link.
 var IS_APP=/rc-launcher-app/.test(navigator.userAgent),BUSY=false;
+// An app build older than that tag: its downloader takes http URLs only and dies on the
+// blob: link below, so a bare WebView is left to navigate.
+var OLD_APP=!IS_APP&&/; wv\\)/.test(navigator.userAgent);
 // The server serves files inline, so in a browser a tap on something the browser renders
 // (a PDF, an image, text, video) opens it as it always did; only files a browser would
 // save anyway take the fetch-and-confirm path. In the app every tap is a download.
@@ -88,7 +91,9 @@ function putSlice(url,fl,off,end,total,rid){return new Promise(function(res){
 var x=new XMLHttpRequest();x.open('PUT',url);
 x.setRequestHeader('X-Rc-Offset',off);x.setRequestHeader('X-Rc-Total',total);x.setRequestHeader('X-Rc-Id',rid);
 x.upload.onprogress=function(e){ut.textContent=fl.name+' '+Math.floor((off+e.loaded)*100/total)+'% '+hum(off+e.loaded)+'/'+hum(total);};
-x.onload=function(){res(x.status===200);};x.onerror=function(){res(false);};x.onabort=function(){res(false);};
+// 200 also answers a PUT that ended short (disk full, stalled body): only the body says
+x.onload=function(){var d;try{d=JSON.parse(x.responseText);}catch(e){}
+res(x.status===200&&!!d&&(d.done===true||d.have>=end));};x.onerror=function(){res(false);};x.onabort=function(){res(false);};
 x.send(fl.slice(off,end));});}
 async function uploadFile(fl){
 var url='/files'+REL+'/'+encodeURIComponent(fl.name),total=fl.size;
@@ -121,6 +126,8 @@ function key(f){return f.name.normalize('NFC').toLowerCase();}
 // file (the upload policy never sends 0 bytes, so it would sit in the queue for good).
 function pick(f){
 if(!f.size)return '\\u2717 '+f.name+' is empty';
+// the disk allows 255 bytes and the resume temp appends 20 to the name
+if(new TextEncoder().encode(f.name).length>235)return '\\u2717 '+f.name+' has too long a name';
 var same=function(p){return key(p)===key(f);},was=PEND.filter(same);
 if(SENDING.some(same))return '\\u2717 '+f.name+' is uploading now';
 PEND=PEND.filter(function(p){return !same(p);});PEND.push(f);
@@ -152,7 +159,7 @@ a.addEventListener('mousedown',start);a.addEventListener('mouseup',cancel);
 a.addEventListener('mouseleave',cancel);
 a.addEventListener('click',function(e){if(lp){e.preventDefault();lp=false;return;}
 if(IS_APP){download(a);return;}
-if(e.metaKey||e.ctrlKey||e.shiftKey||VIEWABLE.test(a.getAttribute('href')))return;  // native
+if(OLD_APP||e.metaKey||e.ctrlKey||e.shiftKey||VIEWABLE.test(a.getAttribute('href')))return;  // native
 e.preventDefault();if(!BUSY)download(a);});});
 async function del(a){
 if(window.rcBusy()){statusLater('wait for the upload to finish');return;}

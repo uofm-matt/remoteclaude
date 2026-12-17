@@ -102,6 +102,21 @@ class FilesQueueTest(unittest.TestCase):
     def test_a_clean_batch_reloads_the_listing(self):
         self.assertEqual(self.seen["success"]["reloads"], 1)
 
+    def test_a_200_that_stored_nothing_is_a_failure(self):
+        v = self.seen["short_write"]
+        self.assertEqual((v["reloads"], v["pending"]), (0, ["a.bin"]))
+        self.assertIn("0 uploaded, 1 failed", v["status"])
+        self.assertLessEqual(v["puts"]["/files/a.bin"], 8)  # it gives up
+
+    def test_a_name_too_long_for_the_temp_file_is_refused_at_pick(self):
+        v = self.seen["long_name"]
+        self.assertEqual(v["pending"], ["n" * 231 + ".bin"])  # 235 bytes fits
+        self.assertIn("too long a name", v["status"])  # 236, in 120 characters
+
+    def test_a_webview_without_the_app_tag_is_left_to_navigate(self):
+        v = self.seen["tap"]
+        self.assertEqual((v["browser"], v["old_app"]), (True, False))
+
 
 if __name__ == "__main__":
     unittest.main()
