@@ -577,7 +577,6 @@ Findings and repro scripts: `.claude/bughunt-2026-12-16/` (local, not tracked). 
 - android-6 (low, plausible): In-app downloads are saved under the wrong name when the server's Content-Type and Android's extension map disagree (.tar.gz becomes .tar, .gz becomes .bin) (`android/app/src/main/java/com/matt/rclauncher/MainActivity.kt:208`)
 - android-7 (low, plausible): Any app can make UploadActivity overwrite files in the share, including in subfolders, with no confirmation (`android/app/src/main/AndroidManifest.xml:27`)
 - android-8 (low, plausible): Any main-frame HTTP error is shown as "Can't reach Remote Control", and the resume reload then re-renders that error page instead of retrying (`android/app/src/main/java/com/matt/rclauncher/MainActivity.kt:104`)
-- ops-1 (high, confirmed): Watchdog's macOS notification is always an AppleScript compile error, so it never alerts (`rc_healthcheck.py:47`)
 - ops-2 (medium, confirmed): install.sh assigns to bash's special GROUPS variable, so RC_PROJECT_GROUPS is never honoured and the plist gets the user's primary GID (`install.sh:16`)
 - ops-3 (medium, confirmed): uninstall.sh aborts before removing the settings.json hook when no rc-* tmux session exists (`uninstall.sh:28`)
 - ops-4 (medium, plausible): systemd unit uses the default KillMode, so --reload or any launcher restart kills the tmux server and every live RC session on Linux (`install.sh:143`)

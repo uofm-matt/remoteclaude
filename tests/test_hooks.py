@@ -7,12 +7,14 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 
 import rc_claude
 import rc_healthcheck
@@ -317,10 +319,35 @@ class HealthcheckTest(unittest.TestCase):
     def test_notify_uses_desktop_path(self):
         keep(self, (rc_healthcheck.platform, "system"))
         calls = []
-        rc_healthcheck.subprocess.run = lambda *a, **k: calls.append(a[0])
+        rc_healthcheck.subprocess.run = lambda *a, **k: (
+            calls.append(a[0]) or SimpleNamespace(returncode=1, stderr="boom")
+        )
         rc_healthcheck.platform.system = lambda: "Darwin"
-        rc_healthcheck.notify("title", "msg")
-        self.assertTrue(any("osascript" in c for c in calls))  # macOS notification path
+        with redirect_stdout(io.StringIO()) as out:
+            rc_healthcheck.notify("title", "msg")
+        self.assertEqual(calls[0][0], "osascript")
+        self.assertEqual(calls[0][-2:], ["title", "msg"])  # data, not script text
+        self.assertIn("notification failed: boom", out.getvalue())
+
+    @unittest.skipUnless(shutil.which("osascript"), "AppleScript is macOS only")
+    def test_notify_script_runs_with_quotes_in_the_text(self):
+        # the real interpreter, with the banner swapped for a return so nothing displays
+        lines = [
+            ln.replace("display notification m with title t", 'return t & "|" & m')
+            for ln in rc_healthcheck._APPLESCRIPT
+        ]
+        script = [part for ln in lines for part in ("-e", ln)]
+        title, msg = 'it\'s "RC"', "run `claude /login` — don't"
+        out = subprocess.run(
+            ["osascript", *script, title, msg], capture_output=True, text=True
+        )
+        self.assertEqual(out.stdout.rstrip("\n"), f"{title}|{msg}", out.stderr)
+        real = [part for ln in rc_healthcheck._APPLESCRIPT for part in ("-e", ln)]
+        with tempfile.TemporaryDirectory() as d:
+            compiled = subprocess.run(
+                ["osacompile", *real, "-o", f"{d}/n.scpt"], capture_output=True
+            )
+        self.assertEqual(compiled.returncode, 0, compiled.stderr)
 
     def test_notify_linux_desktop_and_phone_push(self):
         keep(
@@ -367,8 +394,6 @@ class HealthcheckTest(unittest.TestCase):
         self.assertEqual(len(notes), 1)  # no new notification on the healthy run
 
     def test_check_disk_alerts_below_floor_only(self):
-        from types import SimpleNamespace
-
         keep(self, (rc_healthcheck, "notify"), (rc_healthcheck.os, "statvfs"))
         notes = []
         rc_healthcheck.notify = lambda t, m: notes.append((t, m))
