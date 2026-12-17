@@ -2,6 +2,20 @@
 
 Human-facing chronological record; newest first. One entry per change — what and why.
 
+- 2026-12-16: Requests that raised out of a handler now get an answer (rest of bug hunt http-5 and
+  sessions-5). Why: an absolute-form target such as `http://[` made urlsplit raise before the
+  token check, and a non-ASCII digit in Content-Length or X-Rc-Offset passed `isdigit()` and then
+  failed `int()`; both dropped the connection with a traceback. New `rc_http.py` answers 400 to
+  a target that does not parse, parses the three numeric headers in one place (ASCII digits, 19
+  at most), and is the per-request boundary: any other exception is a 500, a traceback on
+  stderr and an audit line. `create()` and `snapshot()` no longer raise when git is missing,
+  as their docstrings already said.
+  Panel (gpt-5.6-sol, grok-4.6, gemini-3.1-pro, plus a Claude reviewer) corrected the first cut:
+  a ConnectionError raised by a route was passed off as a client hang-up (now only after the
+  reply has reached the wire), a failing log write could cost the 500 (the reply goes first),
+  headers queued but not flushed counted as answered, snapshot() swallowed a full disk (only a
+  missing git is skipped now), and 19 digits can overflow a 64-bit offset (the cap is 18). Not
+  taken: an unparseable target with `Expect: 100-continue` gets a 100 before its 400.
 - 2026-12-16: install, uninstall and guard fixes (bug hunt ops-2, ops-3, ops-4, ops-7, ops-8, shim
   half of ops-6). Why: install.sh assigned bash's read-only GROUPS array, so RC_PROJECT_GROUPS
   was never honoured; a re-run reset every setting it was not re-exported (it now keeps the

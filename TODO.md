@@ -552,8 +552,6 @@ before you schedule from a stale entry: check the claim still holds, then act.
 Findings and repro scripts: `.claude/bughunt-2026-12-16/` (local, not tracked). Delete a line when its fix lands.
 
 - sessions-4 (medium, confirmed): A symlinked project dir is listed and launchable, but the desk scan, the trust key and the resume check all use the unresolved path (`rc_config.py:274`)
-- sessions-5 (medium, confirmed; the non-UTF-8 decode half was fixed 2026-12-16, create() and snapshot() still raise when git is missing): One repo whose `git status` output is not UTF-8 takes down /status and the launcher page for every project (`rc_git.py:43`)
-- http-5 (low, confirmed; the non-ASCII token crash and the /create /addroot errors were fixed 2026-12-16, the request-target parse and a per-request 500 boundary remain): Malformed credentials or request targets raise out of the handler: zero-byte reply and a traceback instead of 403/400, reachable without the token (`rc_launcher.py:103`)
 - frontend-6 (low, plausible): In the Android app, the long-press that pins a project also opens the token dialog (`rc_page.py:151`)
 - android-1 (high, plausible; page stopgap landed 2026-12-16, app guard is batch 7): File tap kills the app: download() throws on a blob: URL, which is what the page hands a wrapper built before the UA tag (`android/app/src/main/java/com/matt/rclauncher/MainActivity.kt:202`)
 - android-2 (medium, plausible): A recreated UploadActivity (or a second share of the same file) starts another upload thread on the same .rcpart, and the server finalizes a file with a zero gap (`android/app/src/main/java/com/matt/rclauncher/UploadActivity.kt:66`)
