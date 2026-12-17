@@ -547,3 +547,42 @@ before you schedule from a stale entry: check the claim still holds, then act.
 - [ ] No `beforeunload` guard: tapping a folder, a breadcrumb or a viewable file mid-batch navigates away and drops the batch. A guard would double-prompt after pull-to-refresh's own confirm, so it needs the two reconciled.
 - [ ] The queue folds names with `normalize('NFC').toLowerCase()`, which is not full Unicode case folding (`straße` vs `STRASSE`, final sigma); such a pair can still queue twice and the second replaces the first on the share. JS has no casefold; the server has the same gap.
 
+## From the 2026-12-16 bug hunt
+
+Findings and repro scripts: `.claude/bughunt-2026-12-16/` (local, not tracked). Delete a line when its fix lands.
+
+- share-1 (medium, confirmed): Files page counts any HTTP 200 as a stored slice, so a server-side write failure or timed-out body is reported as a successful upload, or retried forever (`rc_files_page.py:91`)
+- share-2 (medium, confirmed): Share files are served inline from the launcher origin with their guessed MIME type, so an HTML or SVG file in rc-share runs script with full launcher authority (`rc_launcher.py:283`)
+- share-3 (low, confirmed): HEAD reports 0 once an upload has finalized, so a lost final response makes both clients re-send the whole file (`rc_launcher.py:253`)
+- share-4 (low, confirmed): The .rcpart temp path is never confinement-checked: a symlink named <name>.rcpart lets HEAD read the size of, and PUT overwrite or create, a file outside the share (`rc_share.py:60`)
+- share-5 (low, confirmed): urlparse() drops ';params' from the last path segment, so /files/notes;old.txt acts on /files/notes, and DELETE removes the wrong file (`rc_launcher.py:234`)
+- share-6 (low, confirmed): One cookie from another service on the same host that SimpleCookie rejects turns every cookie-authenticated request into a 403 or a dropped connection (`rc_launcher.py:105`)
+- share-8 (low, confirmed): Decoded file names are written to the audit log unescaped, so a %0A in an upload or delete name forges log lines (`rc_launcher.py:336`)
+- sessions-1 (high, confirmed): tmux `-t =name` does not resolve for pane-type commands, so Ctrl-C, capture-pane and remain-on-exit never reach the session (`rc_tmux.py:70`)
+- sessions-2 (medium, confirmed): TTLCache never caches a None result, so non-repo and timed-out projects re-fork git on every /status poll (`rc_config.py:336`)
+- sessions-3 (medium, confirmed): SubagentStop and SessionStart are mapped to "idle", so a remote turn reads idle while it is still running (`rc_state.py:27`)
+- sessions-4 (medium, confirmed): A symlinked project dir is listed and launchable, but the desk scan, the trust key and the resume check all use the unresolved path (`rc_config.py:274`)
+- sessions-5 (medium, confirmed): One repo whose `git status` output is not UTF-8 takes down /status and the launcher page for every project (`rc_git.py:43`)
+- sessions-6 (low, confirmed): NAME_RE accepts a trailing newline, so /create?proj=x%0A makes a project the launcher cannot address afterwards (`rc_config.py:105`)
+- http-3 (low, confirmed): Launcher page reports '✓ launched' and '✕ closed' when the server answered 404 unknown project (`rc_page.py:216`)
+- http-5 (low, confirmed): Malformed credentials or request targets raise out of the handler: zero-byte reply and a traceback instead of 403/400, reachable without the token (`rc_launcher.py:103`)
+- http-7 (low, confirmed): An unauthenticated HEAD gets a 403 with a 9-byte body, which corrupts the next reply on a kept-alive connection (`rc_launcher.py:247`)
+- frontend-3 (medium, confirmed): An HTML or SVG file in the share runs script in the launcher's origin with the owner's cookie (`rc_files_page.py:63`)
+- frontend-5 (low, plausible): Every poll rebuilds and re-sorts the launcher rows, so a tap or a close can land on a different project (`rc_page.py:257`)
+- frontend-6 (low, plausible): In the Android app, the long-press that pins a project also opens the token dialog (`rc_page.py:151`)
+- android-1 (high, plausible): File tap kills the app: download() throws on a blob: URL, which is what the page hands a wrapper built before the UA tag (`android/app/src/main/java/com/matt/rclauncher/MainActivity.kt:202`)
+- android-2 (medium, plausible): A recreated UploadActivity (or a second share of the same file) starts another upload thread on the same .rcpart, and the server finalizes a file with a zero gap (`android/app/src/main/java/com/matt/rclauncher/UploadActivity.kt:66`)
+- android-3 (medium, plausible): Back does not cancel a share upload, and the orphaned worker then dies on an unguarded provider query and takes the process with it (`android/app/src/main/java/com/matt/rclauncher/UploadActivity.kt:198`)
+- android-4 (low, confirmed): sideload.sh reports done and relaunches the old app when the install fails, and builds cannot be told apart (`android/sideload.sh:48`)
+- android-5 (low, plausible): Share upload of an unknown-size file reports success on a 200 that says done:false (`android/app/src/main/java/com/matt/rclauncher/UploadActivity.kt:157`)
+- android-6 (low, plausible): In-app downloads are saved under the wrong name when the server's Content-Type and Android's extension map disagree (.tar.gz becomes .tar, .gz becomes .bin) (`android/app/src/main/java/com/matt/rclauncher/MainActivity.kt:208`)
+- android-7 (low, plausible): Any app can make UploadActivity overwrite files in the share, including in subfolders, with no confirmation (`android/app/src/main/AndroidManifest.xml:27`)
+- android-8 (low, plausible): Any main-frame HTTP error is shown as "Can't reach Remote Control", and the resume reload then re-renders that error page instead of retrying (`android/app/src/main/java/com/matt/rclauncher/MainActivity.kt:104`)
+- ops-1 (high, confirmed): Watchdog's macOS notification is always an AppleScript compile error, so it never alerts (`rc_healthcheck.py:47`)
+- ops-2 (medium, confirmed): install.sh assigns to bash's special GROUPS variable, so RC_PROJECT_GROUPS is never honoured and the plist gets the user's primary GID (`install.sh:16`)
+- ops-3 (medium, confirmed): uninstall.sh aborts before removing the settings.json hook when no rc-* tmux session exists (`uninstall.sh:28`)
+- ops-4 (medium, plausible): systemd unit uses the default KillMode, so --reload or any launcher restart kills the tmux server and every live RC session on Linux (`install.sh:143`)
+- ops-5 (medium, confirmed): State hook paints a working session idle on SubagentStop and on SessionStart after a mid-turn compact (`rc_state_hook.py:33`)
+- ops-6 (medium, confirmed): Desk guard fails open: wrong session name for grouped, added-root and wrong-case paths, and the shim reads python's own exit 2 as the 'fresh' choice (`rc_guard.py:99`)
+- ops-7 (low, confirmed): Re-running install.sh resets every setting not re-exported, and unescaped values can produce an invalid plist that leaves the watchdog unloaded (`install.sh:121`)
+- ops-8 (low, confirmed): LaunchAgent logs live in /tmp, where the macOS tmp cleaner unlinks them under the running launcher (`install.sh:106`)

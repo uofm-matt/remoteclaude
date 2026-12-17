@@ -117,3 +117,13 @@ Written by `refute.py`; the format is parsed, so keep the `- key: value` shape.
 - oracle: claude -p --model <family> --output-format json, modelUsage keys on 2026-11-15: sonnet=claude-sonnet-5-5, opus=claude-opus-5-5, haiku=claude-haiku-5-5, fable=claude-fable-5-2 (CLI 2.1.325 (Claude Code))
 - cost: four one-line CLI calls
 - unmeasured: the mapping is the CLI binary's and moves with each CLI update; context window per resolved model not checked
+
+## lsof escapes non-ASCII cwd bytes under launchd's C locale, so desk and external-RC detection fails for any root with a non-ASCII path
+
+- scope: `rc_desk.py`
+- verdict: REFUTED
+- measured: 2026-12-16
+- commit: bf01d43
+- oracle: lsof run from Python under the LaunchAgent's environment returned a non-ASCII cwd intact, because Python's locale coercion gives the child LC_CTYPE=C.UTF-8
+- cost: one scratch script
+- unmeasured: a backslash or control character in a root path IS escaped and never matches (measured); left unfixed as not reachable here
