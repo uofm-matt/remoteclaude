@@ -22,9 +22,8 @@ import os
 import shutil
 import sys
 import threading
-from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import parse_qs, quote, urlparse
+from urllib.parse import parse_qs, quote, urlsplit
 
 import rc_config as cfg
 import rc_desk
@@ -55,16 +54,16 @@ class Handler(BaseHTTPRequestHandler):
         set_cookie: bool = False,
         close: bool = False,
     ):
-        # non-2xx used to be invisible (log_message is silenced) — trace it. Path only,
-        # never the query: the app's uploads carry ?token=, and a failed request would
-        # otherwise write the live token into the world-readable log.
+        # non-2xx is traced (log_message is silenced): path only, never the query, which
+        # can carry ?token= into the world-readable log
         if code >= 400:
             cfg.log_event(
-                "http", f"{self.command} {urlparse(self.path).path}", str(code)
+                "http", f"{self.command} {urlsplit(self.path).path}", str(code)
             )
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")  # the URL can carry ?token=
         if set_cookie:
             self.send_header(
                 "Set-Cookie",
@@ -77,7 +76,8 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        if self.command != "HEAD":  # a HEAD reply has headers only
+            self.wfile.write(body)
 
     def end_headers(self):
         # advertise the close (set by close=, _guard_body, or a client Connection: close)
@@ -100,11 +100,15 @@ class Handler(BaseHTTPRequestHandler):
         on that first load, so the token stays out of later request URLs and logs."""
         if not cfg.TOKEN:
             return False
-        if hmac.compare_digest(q.get("token", [""])[0], cfg.TOKEN):
+        # bytes: compare_digest raises on a non-ASCII str, and one bad cookie beside the
+        # token must not hide it, so the header is split by hand
+        token = cfg.TOKEN.encode()
+        if hmac.compare_digest(q.get("token", [""])[0].encode(), token):
             return True
-        cookie = SimpleCookie(self.headers.get("Cookie", ""))
-        return "rc_token" in cookie and hmac.compare_digest(
-            cookie["rc_token"].value, cfg.TOKEN
+        pairs = (c.partition("=") for c in self.headers.get("Cookie", "").split(";"))
+        return any(
+            k.strip() == "rc_token" and hmac.compare_digest(v.strip().encode(), token)
+            for k, _, v in pairs
         )
 
     def _guard_body(self) -> None:
@@ -115,7 +119,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         self._guard_body()
-        u = urlparse(self.path)
+        u = urlsplit(self.path)
         q = parse_qs(u.query)
         if u.path == "/version":  # unauthenticated: leaks only a source hash, doubles
             return self._json(
@@ -148,7 +152,10 @@ class Handler(BaseHTTPRequestHandler):
             cfg.log_event("create", proj, "failed")
             reason = rc_settings.unknown_model_reason(want_model)
             return self._json({"status": "failed", "proj": proj, "reason": reason})
-        status, reason = rc_sessions.create(proj)
+        try:
+            status, reason = rc_sessions.create(proj)
+        except OSError as e:  # a name the disk refuses, a full disk
+            status, reason = "failed", str(e)
         cfg.log_event("create", proj, status)
         payload = {"status": status, "proj": proj}
         if reason:
@@ -168,7 +175,10 @@ class Handler(BaseHTTPRequestHandler):
         """Register a project root at runtime (the '+ root' control), token-gated like every
         route. The candidate path rides in the query, so a refusal logs only the URL path,
         never the query — the dir stays out of the log the way the token does."""
-        status, reason = cfg.add_root(path)
+        try:
+            status, reason = cfg.add_root(path)
+        except (OSError, ValueError) as e:  # an unreadable path, an embedded NUL
+            status, reason = "failed", str(e)
         cfg.log_event("addroot", path.strip() or "-", status)
         if status == "added":
             rc_desk.desk_projects.invalidate()  # a new root's desk sessions must badge now
@@ -221,7 +231,7 @@ class Handler(BaseHTTPRequestHandler):
         return self._json(payload)
 
     def do_PUT(self):
-        u = urlparse(self.path)
+        u = urlsplit(self.path)
         if not self._authed(parse_qs(u.query)):
             # PUT carries a body we won't read -> close
             return self._send(403, b"forbidden", close=True)
@@ -231,7 +241,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_DELETE(self):
         self._guard_body()
-        u = urlparse(self.path)
+        u = urlsplit(self.path)
         if not self._authed(parse_qs(u.query)):
             return self._send(403, b"forbidden")
         if _is_files(u.path):
@@ -242,7 +252,7 @@ class Handler(BaseHTTPRequestHandler):
         """Report how many bytes of a resumable upload are already on disk, so a client
         can resume from there: X-Rc-Have = size of the target's .rcpart (0 if none)."""
         self._guard_body()
-        u = urlparse(self.path)
+        u = urlsplit(self.path)
         if not self._authed(parse_qs(u.query)):
             return self._send(403, b"forbidden")
         have = 0
@@ -274,17 +284,17 @@ class Handler(BaseHTTPRequestHandler):
         return self._send(404, b"not found")
 
     def _stream_file(self, target: str):
+        ctype = mimetypes.guess_type(target)[0] or "application/octet-stream"
         self.send_response(200)
-        self.send_header(
-            "Content-Type",
-            mimetypes.guess_type(target)[0] or "application/octet-stream",
-        )
+        self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(os.path.getsize(target)))
         self.send_header(
             "Content-Disposition",
             f"inline; filename*=UTF-8''{quote(os.path.basename(target))}",
         )
         self.send_header("Cache-Control", "no-store")
+        for name, value in rc_share.file_headers(ctype):
+            self.send_header(name, value)
         self.end_headers()
         with (
             contextlib.suppress(BrokenPipeError, ConnectionResetError),
@@ -348,7 +358,7 @@ class Handler(BaseHTTPRequestHandler):
         reporting done; a known gap, tracked in TODO.md, not reachable from a single page."""
         remaining = length
         try:
-            with open(tmp, "r+b" if rc_share.have(tmp) else "wb") as f:
+            with rc_share.open_temp(tmp) as f:
                 f.seek(offset)
                 f.truncate(offset)
                 while remaining > 0 and (

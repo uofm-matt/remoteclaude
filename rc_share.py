@@ -57,7 +57,27 @@ def part_paths(rel: str, rid: str = "") -> tuple[str | None, str]:
     # sha1 tags the temp by X-Rc-Id — a filename key, not a security digest, so
     # usedforsecurity=False (unchanged output, and it works on FIPS-restricted hosts).
     digest = hashlib.sha1(rid.encode(), usedforsecurity=False).hexdigest()[:12]
-    return target, f"{target}{f'.{digest}' if rid else ''}.rcpart"
+    tmp = f"{target}{f'.{digest}' if rid else ''}.rcpart"
+    # a symlink here would send the write wherever it points, outside the share included
+    return (None, "") if os.path.islink(tmp) else (target, tmp)
+
+
+def file_headers(ctype: str) -> list[tuple[str, str]]:
+    """Headers for a file served from the share. Whoever holds the token can upload a page
+    or an SVG and send a link to it; sandboxing without allow-same-origin gives it an opaque
+    origin, so a script in it cannot read the token cookie or call the launcher's routes as
+    the share's own origin. Keyed on the type the browser will see, not the extension, so
+    .xht, .shtml and .svgz are covered too."""
+    headers = [("X-Content-Type-Options", "nosniff")]
+    if ctype in ("text/html", "image/svg+xml") or ctype.endswith("xml"):
+        headers.append(("Content-Security-Policy", "sandbox allow-scripts"))
+    return headers
+
+
+def open_temp(tmp: str):
+    """The upload temp, read-write, created if missing. O_NOFOLLOW refuses a symlink even
+    if one appears after part_paths() looked; the caller seeks and truncates it."""
+    return os.fdopen(os.open(tmp, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o666), "r+b")
 
 
 def have(tmp: str) -> int:
