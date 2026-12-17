@@ -14,6 +14,8 @@ jobs:
         with:
           python-version: "3.13"
       - run: pip install ruff tzdata coverage bandit ty
+      # tests/test_tmux_real.py skips without it, which would pass silently
+      - run: sudo apt-get update && sudo apt-get install -y tmux
       - name: Lint (real errors — F/E9 floor from pyproject)
         run: ruff check .
       - name: Format (ruff format, adopted 2026-09-04)

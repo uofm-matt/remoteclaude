@@ -25,9 +25,9 @@ def tmux(*args: str) -> subprocess.CompletedProcess[str]:
     """A tmux control call with its chatter captured, so it stays out of the audit log.
     No OSError guard: a missing tmux must surface on the launch/stop paths; running()
     catches its own FileNotFoundError because status dots are non-essential.
-    Every -t below is `=name`: a bare -t prefix-matches, so with rc-alpha absent and
-    rc-alpha-sub live, alpha's stop() would C-c the sibling and launch() report
-    "already" (verified against tmux 3.x)."""
+    Every -t is exact-match, because a bare -t prefix-matches: with rc-alpha absent and
+    rc-alpha-sub live, alpha's stop() would C-c the sibling. Session commands take
+    `=name`; pane and window commands need pane()."""
     return subprocess.run([TMUX, *args], capture_output=True, text=True)
 
 
@@ -35,6 +35,13 @@ def session_name(proj: str) -> str:
     # a group/name project's "/" is a tmux target metachar (send-keys can't resolve it);
     # "+" round-trips and NAME_RE forbids it in a segment, so it's a safe separator
     return f"rc-{proj.replace('/', '+')}"
+
+
+def pane(sess: str) -> str:
+    """Exact-match target for send-keys, capture-pane, set-option and list-panes. tmux
+    reads the `=` only in the session part of those, so without the trailing colon the
+    first three fail with "can't find pane" and list-panes prefix-matches a sibling."""
+    return f"={sess}:"
 
 
 def has_session(sess: str) -> bool:
@@ -67,9 +74,9 @@ def graceful_stop(sess: str, wait: float = 5.0) -> bool:
     it. Wait for the pane to exit on its own, kill-session only as the fallback, then
     confirm: a caller that reports "stopped" without confirming is guessing.
     """
-    tmux("send-keys", "-t", f"={sess}", "C-c")
+    tmux("send-keys", "-t", pane(sess), "C-c")
     time.sleep(0.3)  # inside the TUI's "again" window, outside its key-repeat debounce
-    tmux("send-keys", "-t", f"={sess}", "C-c")
+    tmux("send-keys", "-t", pane(sess), "C-c")
     deadline = time.monotonic() + wait
     while has_session(sess) and time.monotonic() < deadline:
         time.sleep(0.25)
