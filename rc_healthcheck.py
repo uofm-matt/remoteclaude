@@ -41,12 +41,22 @@ LIVENESS_TIMEOUT = 5.0
 _open = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
 
 
+# title and message travel as argv, so no text is ever parsed as AppleScript
+_APPLESCRIPT = (
+    "on run {t, m}",
+    "display notification m with title t",
+    "end run",
+)
+
+
 def notify(title: str, msg: str) -> None:
     if platform.system() == "Darwin":
-        subprocess.run(
-            ["osascript", "-e", f"display notification {msg!r} with title {title!r}"],
-            capture_output=True,
+        script = [part for line in _APPLESCRIPT for part in ("-e", line)]
+        sent = subprocess.run(
+            ["osascript", *script, title, msg], capture_output=True, text=True
         )
+        if sent.returncode:
+            print(f"notification failed: {sent.stderr.strip()}", flush=True)
     elif shutil.which("notify-send"):
         subprocess.run(["notify-send", title, msg], capture_output=True)
     if NOTIFY_URL:

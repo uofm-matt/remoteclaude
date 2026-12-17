@@ -2,6 +2,9 @@
 
 Human-facing chronological record; newest first. One entry per change — what and why.
 
+- 2026-12-16: The watchdog's macOS notification passes its title and message to osascript as
+  arguments, and logs a failed send (bug hunt ops-1). Why: it built the script with Python repr,
+  whose single quotes AppleScript rejects, so no banner had ever appeared.
 - 2026-12-16: tmux pane and window commands now target `=name:` (bug hunt sessions-1). Why:
   tmux reads `=` only in a target's session part for send-keys, capture-pane, set-option and
   list-panes, so since 3256853 no stop ever sent Ctrl-C (every one waited 5 s and killed), a
