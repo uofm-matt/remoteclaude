@@ -428,15 +428,15 @@ class OrchestrationTest(MockedToolsCase):
 
     def test_tmux_targets_are_exact_match(self):
         # A bare -t prefix-matches: with rc-proj absent and rc-proj-sub live, has_session
-        # (live_kind) and stop() would target the SIBLING's session (verified against a live
-        # tmux). Every -t target must be the exact-match `=name` form.
+        # (live_kind) and stop() would target the SIBLING's session. Every -t target is exact:
+        # `=name` for session commands, `=name:` for pane ones (test_tmux_real.py).
         rc_settings.RESUME, rc_settings.SPAWN = "continue", "same-dir"
         self.responses = spawn_ok()
         rc_sessions.launch("proj")
         rc_sessions.stop("proj")
         targets = [c[i + 1] for c in self.calls for i, a in enumerate(c) if a == "-t"]
         self.assertGreaterEqual(len(targets), 5)  # spawn control calls + stop's pair
-        self.assertEqual(set(targets), {"=rc-proj"})
+        self.assertEqual(set(targets), {"=rc-proj", "=rc-proj:"})
 
     # --- login_status / running ---
 

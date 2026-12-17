@@ -197,7 +197,8 @@ def has_desk_thread(proj: str) -> bool:
 
 def death_reason(sess: str) -> str:
     """Why a just-launched RC session died, read from its dead pane."""
-    out = rc_tmux.tmux("capture-pane", "-t", f"={sess}", "-p").stdout
+    target = rc_tmux.pane(sess)  # -S: "Pane is dead" scrolls a short error into history
+    out = rc_tmux.tmux("capture-pane", "-t", target, "-pS", "-50").stdout
     last = next(
         (
             s
@@ -232,10 +233,10 @@ def _settle_prompt(sess: str, proj: str) -> str:
     9h/833k-token thread). Returns '' when there is no prompt or it was answered;
     a death reason for an UNKNOWN confirm-style prompt (fail loudly, never
     phantom-succeed)."""
-    pane = rc_tmux.tmux("capture-pane", "-t", f"={sess}", "-p").stdout
+    pane = rc_tmux.tmux("capture-pane", "-t", rc_tmux.pane(sess), "-p").stdout
     for sentinel, (keys, note) in _PROMPT_ANSWERS.items():
         if sentinel in pane:
-            rc_tmux.tmux("send-keys", "-t", f"={sess}", *keys)
+            rc_tmux.tmux("send-keys", "-t", rc_tmux.pane(sess), *keys)
             cfg.log_event("launch", proj, note)
             return ""
     if "Enter to confirm" in pane:
@@ -266,11 +267,10 @@ def _spawn(sess: str, proj: str, cmd: list[str], env_opts: list[str]) -> str:
         check=False,
     ).returncode:
         return "tmux new-session failed"
-    rc_tmux.tmux("set-option", "-t", f"={sess}", "remain-on-exit", "on")
+    rc_tmux.tmux("set-option", "-t", rc_tmux.pane(sess), "remain-on-exit", "on")
     time.sleep(3)
-    dead = rc_tmux.tmux(
-        "list-panes", "-t", f"={sess}", "-F", "#{pane_dead}"
-    ).stdout.strip()
+    listed = rc_tmux.tmux("list-panes", "-t", rc_tmux.pane(sess), "-F", "#{pane_dead}")
+    dead = listed.stdout.strip()
     if dead != "0":
         reason = death_reason(sess)
         rc_tmux.tmux("kill-session", "-t", f"={sess}")
@@ -278,7 +278,7 @@ def _spawn(sess: str, proj: str, cmd: list[str], env_opts: list[str]) -> str:
     if reason := _settle_prompt(sess, proj):
         rc_tmux.tmux("kill-session", "-t", f"={sess}")
         return reason
-    rc_tmux.tmux("set-option", "-t", f"={sess}", "remain-on-exit", "off")
+    rc_tmux.tmux("set-option", "-t", rc_tmux.pane(sess), "remain-on-exit", "off")
     return ""
 
 
