@@ -144,7 +144,7 @@ The header shows login health. If it reads "logged out", new sessions will fail
 until you run `claude /login` on the Mac — the watchdog also fires a notification
 when it first detects this, so you usually hear about it before you tap.
 
-Launches and stops are logged with Mountain-Time stamps to `/tmp/rc-launcher.log`
+Launches and stops are logged with Mountain-Time stamps to `~/Library/Logs/rc-launcher/rc-launcher.log`
 (`launch greenbutton -> launched`), an audit trail of what you started when.
 
 ## Resume & idempotent launch
@@ -339,7 +339,7 @@ Android share target (`UploadActivity`/`UploadLogic`). Change one, check the oth
 
 ## Verify
 
-1. `cat /tmp/rc-launcher.err` — should be empty; `/tmp/rc-launcher.log` shows the
+1. `cat ~/Library/Logs/rc-launcher/rc-launcher.err` — should be empty; `~/Library/Logs/rc-launcher/rc-launcher.log` shows the
    bind line.
 2. Hit the URL from a laptop browser first; the list should render.
 3. Tap one project, then `tmux ls` on the Mac — expect `rc-<project>`. Open the
@@ -360,7 +360,7 @@ Android share target (`UploadActivity`/`UploadLogic`). Change one, check the oth
 - **No green dot / session dies immediately**: the cached login expired. Run
   `~/.local/bin/claude` and `/login` again. RC needs the claude.ai OAuth token;
   API keys don't work. The launcher header and the watchdog both surface this;
-  `cat /tmp/rc-healthcheck.log` shows the last few checks (`login=ok build=<stamp> …`).
+  `cat ~/Library/Logs/rc-launcher/rc-healthcheck.log` shows the last few checks (`login=ok build=<stamp> …`).
 - **Low-disk or launcher-down alert**: the watchdog also probes free space (alerts under
   5 GiB on the boot volume or `~/rc-share`) and the launcher itself (GETs `/version`,
   alerts if it is wedged or crash-looping) — not just the login.
