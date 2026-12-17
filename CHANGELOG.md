@@ -2,6 +2,15 @@
 
 Human-facing chronological record; newest first. One entry per change — what and why.
 
+- 2026-12-17: Android uploads keep going when you leave the app. Why: the files page sent files
+  from inside the WebView, so switching apps or locking the screen stalled them, and the share
+  sheet ran on a thread in a dialog Android could kill. A new foreground service (`UploadService`,
+  with `UploadQueue` and `UploadWorker`) now sends both: the files-page picker and the share
+  sheet hand it the files, it resumes with the same offset/id logic as before, and a progress
+  notification (with Cancel) stays up. The page shows the service's progress through
+  `rcNativeUpload` and reloads the listing when a batch that stored something finishes. Browsers
+  are unchanged. Needs the notification permission on Android 13+ (asked once; a refusal only
+  hides the notification). Not yet checked on a device.
 - 2026-12-16: The Android app has a visible version. Why: two builds could not be told apart on
   the phone. versionName is now `<build>-<commit>` (the CI run number, then the short SHA). It
   shows in the launcher page's settings panel next to the launcher's own build stamp (the app

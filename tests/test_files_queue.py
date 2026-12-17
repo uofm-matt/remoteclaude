@@ -52,6 +52,20 @@ class FilesQueueTest(unittest.TestCase):
         self.assertEqual(after["status"], "2 uploaded")
         self.assertFalse(after["picker_locked"])
 
+    def test_the_app_service_progress_shows_and_a_finished_batch_reloads_once(self):
+        v = self.seen["native_upload"]
+        self.assertIn("1/2 a.bin 40%", v["running"])
+        self.assertIn("2/2 b.bin 5%", v["second"])
+        self.assertIn("2 uploaded", v["finished"])
+        self.assertEqual(v["reloaded"], 1)
+        self.assertEqual(v["again"], 1)  # the repeat of an idle report does nothing
+        self.assertEqual(
+            v["failed_only_reloads"], 0
+        )  # nothing stored, nothing new to list
+        self.assertEqual(
+            v["idle_status"], ""
+        )  # an idle report on a fresh page says nothing
+
     def test_a_confirmed_pull_still_reloads(self):
         self.assertEqual(
             self.seen["pull_confirmed"]["reloads"], 1

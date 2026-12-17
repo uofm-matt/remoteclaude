@@ -50,6 +50,8 @@ class MainActivity : Activity() {
     private var resumedBefore = false
     private var skipNextReload = false
     private var errorShown = false  // our own "can't reach" page is what the WebView shows
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var lastUploadJson = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -139,7 +141,31 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
+    // Tell the page how the service's batch is going, twice a second while it is on screen.
+    // The service keeps working when this stops; the page just picks the state up again.
+    private val pushUploads = object : Runnable {
+        override fun run() {
+            val json = UploadService.queue.json()
+            if (json != lastUploadJson) {
+                lastUploadJson = json
+                web.evaluateJavascript("window.rcNativeUpload&&rcNativeUpload($json)", null)
+            }
+            handler.postDelayed(this, 500)
+        }
+    }
+
+    // The progress notification needs this on Android 13+. Asked once; a refusal only hides
+    // the notification, the upload still runs.
+    private fun askForNotifications() {
+        if (Build.VERSION.SDK_INT < 33 || prefs.getBoolean("askedNotify", false)) return
+        if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED) return
+        prefs.edit().putBoolean("askedNotify", true).apply()
+        requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 43)
+    }
+
     override fun onPause() {
+        handler.removeCallbacks(pushUploads)
         super.onPause()
         CookieManager.getInstance().flush()  // persist rc_token before the app can be killed
     }
@@ -147,6 +173,9 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         offerPin()  // fires when foreground (after unlock), so the confirm actually shows
+        askForNotifications()
+        lastUploadJson = ""
+        handler.post(pushUploads)
         // Reload on return so the launcher view is never stale. Skip the first resume
         // (onCreate just loaded) and the resume right after the file picker (reloading
         // there cancels the upload the picked file kicked off).
@@ -176,9 +205,16 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == 42) {
-            fileCallback?.onReceiveValue(
-                WebChromeClient.FileChooserParams.parseResult(resultCode, data))
+            // The picked files go to UploadService, not to the page: a page upload stops when
+            // the user leaves the app, a service upload does not. The page is told it got
+            // nothing, and shows the service's progress through rcNativeUpload instead.
+            val picked = WebChromeClient.FileChooserParams.parseResult(resultCode, data)
+            fileCallback?.onReceiveValue(null)
             fileCallback = null
+            if (!picked.isNullOrEmpty()) {
+                UploadService.enqueue(this, picked.toList(), folderFromPageUrl(web.url))
+                Toast.makeText(this, "Uploading in the background", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
