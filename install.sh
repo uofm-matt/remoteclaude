@@ -7,19 +7,42 @@ set -euo pipefail
 REPO="$(cd "$(dirname "$0")" && pwd)"
 OS="$(uname -s)"
 TOKEN_FILE="$HOME/.config/rc-launcher/token"
-PORT="${RC_LAUNCHER_PORT:-8787}"
-PROJECTS_PARENT="${RC_PROJECTS_PARENT:-$HOME/projects}"
-SHARE_DIR="${RC_SHARE_DIR:-$HOME/rc-share}"
-RESUME="${RC_RESUME:-continue}"    # continue | fork | off
-TAKEOVER="${RC_TAKEOVER:-1}"       # 1 = close the project's desktop session first
-SPAWN="${RC_SPAWN:-same-dir}"      # same-dir | worktree | session
-GROUPS="${RC_PROJECT_GROUPS:-}"    # category dirs to descend one level into (e.g. work,hobby)
-ROOTS="${RC_PROJECT_ROOTS:-}"      # additional project roots, comma/colon-separated
-SNAPSHOT="${RC_SNAPSHOT:-}"        # 1 = git-checkpoint the tree before each remote turn
-CLAUDE_BIN="${RC_CLAUDE_BIN:-$HOME/.local/bin/claude}"
+
+# What the installed service already has: a re-run keeps those values unless the caller sets
+# the variable, so `./install.sh` after `RC_RESUME=fork ./install.sh` does not reset it.
+# The watchdog's plist/unit carries RC_NOTIFY_URL; every other value lives in the launcher's.
+installed() {  # installed KEY [healthcheck]  -> the value, or nothing
+  local svc=rc-launcher f
+  [ "${2:-}" = healthcheck ] && svc=rc-healthcheck
+  case "$OS" in
+    Darwin) f="$HOME/Library/LaunchAgents/com.matt.${svc}.plist"  # PlistBuddy prints a notice, not nothing, for a missing file
+            [ -f "$f" ] && /usr/libexec/PlistBuddy -c "Print :EnvironmentVariables:$1" "$f" 2>/dev/null || true ;;
+    Linux)  sed -n "s/^Environment=$1=//p" "$HOME/.config/systemd/user/${svc}.service" 2>/dev/null | head -n 1 ;;
+  esac
+}
+# keep VAR KEY SERVICE DEFAULT: the caller's value when VAR is set (even empty, which clears
+# it), else the installed one, else the default
+keep() {
+  if [ -n "${!1+x}" ]; then printf '%s' "${!1}"; return; fi
+  local v; v="$(installed "$2" "${3:-}")"; printf '%s' "${v:-$4}"
+}
+
+PORT="$(keep RC_LAUNCHER_PORT RC_LAUNCHER_PORT "" 8787)"
+PROJECTS_PARENT="$(keep RC_PROJECTS_PARENT RC_PROJECTS_PARENT "" "$HOME/projects")"
+SHARE_DIR="$(keep RC_SHARE_DIR RC_SHARE_DIR "" "$HOME/rc-share")"
+RESUME="$(keep RC_RESUME RC_RESUME "" continue)"      # continue | fork | off
+TAKEOVER="$(keep RC_TAKEOVER RC_TAKEOVER "" 1)"       # 1 = close the project's desktop session first
+SPAWN="$(keep RC_SPAWN RC_SPAWN "" same-dir)"         # same-dir | worktree | session
+# not GROUPS: that is a read-only bash array of the user's group ids
+PROJECT_GROUPS="$(keep RC_PROJECT_GROUPS RC_PROJECT_GROUPS "" "")"  # category dirs to descend one level into
+ROOTS="$(keep RC_PROJECT_ROOTS RC_PROJECT_ROOTS "" "")"             # additional project roots, comma/colon-separated
+SNAPSHOT="$(keep RC_SNAPSHOT RC_SNAPSHOT "" "")"                    # 1 = git-checkpoint the tree before each remote turn
+# installs before 2026-12-16 wrote bash's GROUPS (a numeric gid) here; it never meant anything
+[ -n "${RC_PROJECT_GROUPS+x}" ] || case "$PROJECT_GROUPS" in *[!0-9]*) ;; *) PROJECT_GROUPS="" ;; esac
+CLAUDE_BIN="$(keep RC_CLAUDE_BIN RC_CLAUDE_BIN "" "$HOME/.local/bin/claude")"
+TMUX_BIN="$(keep RC_TMUX_BIN RC_TMUX_BIN "" "$(command -v tmux || true)")"
 PY="$(command -v python3 || true)"
-TMUX_BIN="${RC_TMUX_BIN:-$(command -v tmux || true)}"
-NOTIFY_URL="${RC_NOTIFY_URL:-}"
+NOTIFY_URL="$(keep RC_NOTIFY_URL RC_NOTIFY_URL healthcheck "")"
 
 # --reload: pick up edited rc_*.py by restarting ONLY the launcher service — no bootout/
 # bootstrap, no plist/unit rewrite. Confirm the new code is live via the unauthenticated
@@ -72,61 +95,68 @@ chmod 700 "$SHARE_DIR"
 "$PY" "$REPO/rc_state_hook.py" --install-hook "$REPO" || { echo "!! hook registration failed"; exit 1; }
 
 # 5. service + login-health watchdog, per OS
+x() { printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }  # XML-escape
 install_launchd() {
   local L="com.matt.rc-launcher" H="com.matt.rc-healthcheck"
   local PLIST="$HOME/Library/LaunchAgents/${L}.plist"
   local HC="$HOME/Library/LaunchAgents/${H}.plist"
-  mkdir -p "$HOME/Library/LaunchAgents"
-  cat > "$PLIST" <<EOF
+  # not /tmp: the macOS tmp cleaner unlinks files there, and a running launcher keeps
+  # writing to the unlinked inode, so its log is gone while it works
+  local LOGS="$HOME/Library/Logs/rc-launcher"
+  mkdir -p "$HOME/Library/LaunchAgents" "$LOGS"
+  cat > "$PLIST.new" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>${L}</string>
   <key>ProgramArguments</key><array>
-    <string>${PY}</string><string>${REPO}/rc_launcher.py</string>
+    <string>$(x "$PY")</string><string>$(x "$REPO")/rc_launcher.py</string>
   </array>
-  <key>WorkingDirectory</key><string>${REPO}</string>
+  <key>WorkingDirectory</key><string>$(x "$REPO")</string>
   <key>EnvironmentVariables</key><dict>
-    <key>HOME</key><string>${HOME}</string>
-    <key>PATH</key><string>$(dirname "$PY"):$(dirname "$TMUX_BIN"):/usr/bin:/bin</string>
-    <key>RC_PROJECTS_PARENT</key><string>${PROJECTS_PARENT}</string>
-    <key>RC_CLAUDE_BIN</key><string>${CLAUDE_BIN}</string>
-    <key>RC_TMUX_BIN</key><string>${TMUX_BIN}</string>
-    <key>RC_LAUNCHER_PORT</key><string>${PORT}</string>
-    <key>RC_SHARE_DIR</key><string>${SHARE_DIR}</string>
-    <key>RC_RESUME</key><string>${RESUME}</string>
-    <key>RC_TAKEOVER</key><string>${TAKEOVER}</string>
-    <key>RC_SPAWN</key><string>${SPAWN}</string>
-    <key>RC_PROJECT_GROUPS</key><string>${GROUPS}</string>
-    <key>RC_PROJECT_ROOTS</key><string>${ROOTS}</string>
-    <key>RC_SNAPSHOT</key><string>${SNAPSHOT}</string>
+    <key>HOME</key><string>$(x "$HOME")</string>
+    <key>PATH</key><string>$(x "$(dirname "$PY"):$(dirname "$TMUX_BIN")"):/usr/bin:/bin</string>
+    <key>RC_PROJECTS_PARENT</key><string>$(x "$PROJECTS_PARENT")</string>
+    <key>RC_CLAUDE_BIN</key><string>$(x "$CLAUDE_BIN")</string>
+    <key>RC_TMUX_BIN</key><string>$(x "$TMUX_BIN")</string>
+    <key>RC_LAUNCHER_PORT</key><string>$(x "$PORT")</string>
+    <key>RC_SHARE_DIR</key><string>$(x "$SHARE_DIR")</string>
+    <key>RC_RESUME</key><string>$(x "$RESUME")</string>
+    <key>RC_TAKEOVER</key><string>$(x "$TAKEOVER")</string>
+    <key>RC_SPAWN</key><string>$(x "$SPAWN")</string>
+    <key>RC_PROJECT_GROUPS</key><string>$(x "$PROJECT_GROUPS")</string>
+    <key>RC_PROJECT_ROOTS</key><string>$(x "$ROOTS")</string>
+    <key>RC_SNAPSHOT</key><string>$(x "$SNAPSHOT")</string>
   </dict>
   <key>RunAtLoad</key><true/><key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>10</integer>
-  <key>StandardOutPath</key><string>/tmp/rc-launcher.log</string>
-  <key>StandardErrorPath</key><string>/tmp/rc-launcher.err</string>
+  <key>StandardOutPath</key><string>$(x "$LOGS")/rc-launcher.log</string>
+  <key>StandardErrorPath</key><string>$(x "$LOGS")/rc-launcher.err</string>
 </dict></plist>
 EOF
-  cat > "$HC" <<EOF
+  cat > "$HC.new" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>${H}</string>
   <key>ProgramArguments</key><array>
-    <string>${PY}</string><string>${REPO}/rc_healthcheck.py</string>
+    <string>$(x "$PY")</string><string>$(x "$REPO")/rc_healthcheck.py</string>
   </array>
   <key>EnvironmentVariables</key><dict>
-    <key>HOME</key><string>${HOME}</string>
-    <key>RC_CLAUDE_BIN</key><string>${CLAUDE_BIN}</string>
-    <key>RC_NOTIFY_URL</key><string>${NOTIFY_URL}</string>
-    <key>RC_LAUNCHER_PORT</key><string>${PORT}</string>
-    <key>RC_SHARE_DIR</key><string>${SHARE_DIR}</string>
+    <key>HOME</key><string>$(x "$HOME")</string>
+    <key>RC_CLAUDE_BIN</key><string>$(x "$CLAUDE_BIN")</string>
+    <key>RC_NOTIFY_URL</key><string>$(x "$NOTIFY_URL")</string>
+    <key>RC_LAUNCHER_PORT</key><string>$(x "$PORT")</string>
+    <key>RC_SHARE_DIR</key><string>$(x "$SHARE_DIR")</string>
   </dict>
   <key>RunAtLoad</key><true/><key>StartInterval</key><integer>1800</integer>
-  <key>StandardOutPath</key><string>/tmp/rc-healthcheck.log</string>
-  <key>StandardErrorPath</key><string>/tmp/rc-healthcheck.err</string>
+  <key>StandardOutPath</key><string>$(x "$LOGS")/rc-healthcheck.log</string>
+  <key>StandardErrorPath</key><string>$(x "$LOGS")/rc-healthcheck.err</string>
 </dict></plist>
 EOF
+  # a plist that does not parse would leave both agents unloaded after the bootout below
+  plutil -lint "$PLIST.new" "$HC.new" >/dev/null || { rm -f "$PLIST.new" "$HC.new"; echo "!! generated plist is invalid; installed files and services untouched"; exit 1; }
+  mv "$PLIST.new" "$PLIST"; mv "$HC.new" "$HC"
   for x in "$L:$PLIST" "$H:$HC"; do
     launchctl bootout "gui/$(id -u)/${x%%:*}" 2>/dev/null || true
     launchctl bootstrap "gui/$(id -u)" "${x#*:}"
@@ -151,11 +181,13 @@ Environment=RC_SHARE_DIR=${SHARE_DIR}
 Environment=RC_RESUME=${RESUME}
 Environment=RC_TAKEOVER=${TAKEOVER}
 Environment=RC_SPAWN=${SPAWN}
-Environment=RC_PROJECT_GROUPS=${GROUPS}
+Environment=RC_PROJECT_GROUPS=${PROJECT_GROUPS}
 Environment=RC_PROJECT_ROOTS=${ROOTS}
 Environment=RC_SNAPSHOT=${SNAPSHOT}
 Restart=always
 RestartSec=10
+# a restart must not take the tmux server, and every live RC session, down with the launcher
+KillMode=process
 [Install]
 WantedBy=default.target
 EOF

@@ -2,6 +2,21 @@
 
 Human-facing chronological record; newest first. One entry per change — what and why.
 
+- 2026-12-16: install, uninstall and guard fixes (bug hunt ops-2, ops-3, ops-4, ops-7, ops-8, shim
+  half of ops-6). Why: install.sh assigned bash's read-only GROUPS array, so RC_PROJECT_GROUPS
+  was never honoured; a re-run reset every setting it was not re-exported (it now keeps the
+  installed values) and an `&` or `<` in a value made an invalid plist after the old agents were
+  booted out (values are XML-escaped and `plutil -lint` runs first); LaunchAgent logs moved from
+  /tmp, where macOS cleans them out from under the running launcher, to
+  ~/Library/Logs/rc-launcher/; uninstall.sh died before removing the hook when no rc-* session
+  existed; the systemd unit gets KillMode=process so a restart keeps the tmux server (Linux only,
+  not run on this Mac); the guard shim read python's own exit 2 as "fresh", so FRESH is now 10.
+  tests/test_install.py runs both scripts against a throwaway HOME with stubbed launchctl.
+  Panel (gpt-5.6-sol, grok-4.6, gemini-3.1-pro, plus a Claude reviewer) found five real defects in
+  the first cut: the plists were overwritten before the lint (now written to .new, linted, then
+  moved), uninstall still aborted when tmux exits 1 for no server (the test stub had hidden it),
+  RC_CLAUDE_BIN and RC_TMUX_BIN were not kept, an explicitly empty value could not clear a kept
+  one, and a pre-fix install's numeric RC_PROJECT_GROUPS (a gid) would have been kept forever.
 - 2026-12-16: Status correctness (bug hunt sessions-2, sessions-3, ops-5, http-3, frontend-5, half
   of sessions-5). Why: the TTL cache read a cached None as a miss, so every non-repo project
   forked git on each 5 s poll; a branch name that is not UTF-8 raised out of /status and the page

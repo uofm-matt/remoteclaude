@@ -8,7 +8,7 @@ the live rc-* session is holding and dies with "No conversation found to
 continue". Shell-agnostic core for the rc_guard.sh shim (bash and zsh).
 
 Exit codes are the contract: 0 = proceed with the launch (no live session,
-guard skipped, or takeover complete), 2 = proceed but force a FRESH session
+guard skipped, or takeover complete), 10 = proceed but force a FRESH session
 (the shim turns this into --new for the caller's resume logic), 1 = do not
 launch (quit, the attach WAS the session, or a takeover that failed to clear).
 """
@@ -25,7 +25,7 @@ import rc_tmux
 PARENT = os.path.expanduser(os.environ.get("RC_PROJECTS_PARENT", "~/projects"))
 TAKEOVER_WAIT = 5.0  # seconds to let claude exit on SIGINT before kill-session
 
-PROCEED, ABORT, FRESH = 0, 1, 2
+PROCEED, ABORT, FRESH = 0, 1, 10  # not 2: python itself exits 2 on a usage error
 # The caller already chose a session, or isn't starting one: never second-guess.
 CALLER_CONTROLS = frozenset(
     {

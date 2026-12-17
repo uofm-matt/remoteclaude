@@ -1,5 +1,5 @@
 """rc_guard.py — the desk-side launch guard's detection, skip rules, and menu
-actions, on a mocked tmux. The exit-code contract (0 proceed / 2 fresh / 1 abort)
+actions, on a mocked tmux. The exit-code contract (0 proceed / 10 fresh / 1 abort)
 is what the rc_guard.sh shim keys on, so every branch is pinned here."""
 
 import contextlib

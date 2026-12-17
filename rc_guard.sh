@@ -17,7 +17,7 @@ _rc_guard() {
   python3 "$_RC_GUARD_DIR/rc_guard.py" "$@"
   case $? in
     0) return 0 ;;
-    2) _RC_GUARD_ARGS="--new"; return 0 ;;
+    10) _RC_GUARD_ARGS="--new"; return 0 ;;
     *) return 1 ;;
   esac
 }
