@@ -65,6 +65,40 @@ def have(tmp: str) -> int:
     return os.path.getsize(tmp) if os.path.isfile(tmp) else 0
 
 
+# target -> (temp, size, mtime_ns, inode) of its latest finalized upload; one entry per
+# target, newest FINISHED_MAX kept. In memory: losing it on restart only costs a re-send.
+FINISHED_MAX = 256
+_finished: dict[str, tuple[str, int, int, int]] = {}
+
+
+def finalize(tmp: str, target: str) -> None:
+    """Rename a complete temp into place and remember what it became."""
+    os.replace(tmp, target)
+    if tmp == f"{target}.rcpart":  # without an X-Rc-Id the key is only the name
+        return
+    with contextlib.suppress(OSError):  # the upload is stored whether or not this works
+        st = os.stat(target)
+        _finished.pop(target, None)
+        _finished[target] = tmp, st.st_size, st.st_mtime_ns, st.st_ino
+        while len(_finished) > FINISHED_MAX:
+            del _finished[next(iter(_finished))]
+
+
+def resume_offset(tmp: str, target: str) -> int:
+    """What HEAD reports. A client that lost the last reply finds no temp, and answering 0
+    would make it send the whole file again, so an upload that finalized reads as complete
+    for as long as the file it became is untouched."""
+    if os.path.isfile(tmp):
+        return have(tmp)
+    done = _finished.get(target)
+    if done and done[0] == tmp:
+        with contextlib.suppress(OSError):
+            st = os.stat(target)
+            if (st.st_size, st.st_mtime_ns, st.st_ino) == done[1:]:
+                return st.st_size
+    return 0
+
+
 def share_page(target: str, rel: str) -> bytes:
     return fill(
         FILES_PAGE,

@@ -61,6 +61,53 @@ class UploadTest(ServerCase):
         self.assertEqual(Path(self.share, "f.bin").read_bytes(), data)
         self.assertFalse(os.path.exists(os.path.join(self.share, "f.bin.rcpart")))
 
+    def test_head_after_finalize_reads_complete_while_the_file_is_untouched(self):
+        # a client that lost the final reply must not send the whole file again
+        ident = {"X-Rc-Id": "1000-1"}
+
+        def held(headers=ident):
+            return self.req("HEAD", "/files/h.bin", headers=headers)[1]["x-rc-have"]
+
+        self.req("PUT", "/files/h.bin", body=bytes(1000), headers=ident)
+        self.assertEqual(held(), "1000")
+        self.assertEqual(held({"X-Rc-Id": "1000-2"}), "0")  # another source file
+        Path(self.share, "h.bin").write_bytes(b"replaced")
+        self.assertEqual(held(), "0")
+        self.req("PUT", "/files/h.bin", body=bytes(1000), headers=ident)
+        os.unlink(os.path.join(self.share, "h.bin"))
+        self.assertEqual(held(), "0")  # deleted: a re-upload has to really send
+
+    def test_finished_uploads_are_remembered_one_per_target_and_bounded(self):
+        rc_share._finished.clear()
+        self.addCleanup(rc_share._finished.clear)
+        for n in range(3):  # a new id each time replaces the target's entry
+            self.req("PUT", "/files/same.bin", body=b"x", headers={"X-Rc-Id": str(n)})
+        self.assertEqual(len(rc_share._finished), 1)
+        self.addCleanup(setattr, rc_share, "FINISHED_MAX", rc_share.FINISHED_MAX)
+        rc_share.FINISHED_MAX = 3
+        for n in range(6):
+            self.req("PUT", f"/files/f{n}.bin", body=b"x", headers={"X-Rc-Id": "1"})
+        self.assertEqual(len(rc_share._finished), 3)
+
+    def test_head_ignores_a_finished_record_once_a_new_temp_exists(self):
+        ident = {"X-Rc-Id": "1000-1"}
+        self.req("PUT", "/files/e.bin", body=bytes(1000), headers=ident)
+        target, tmp = rc_share.part_paths("/e.bin", "1000-1")
+        Path(tmp).write_bytes(b"")  # an upload of the same id has begun again
+        status, headers, _ = self.req("HEAD", "/files/e.bin", headers=ident)
+        self.assertEqual(headers["x-rc-have"], "0")
+
+    def test_head_after_an_in_place_overwrite_with_the_old_mtime(self):
+        ident = {"X-Rc-Id": "1000-1"}
+        self.req("PUT", "/files/o.bin", body=bytes(1000), headers=ident)
+        path = Path(self.share, "o.bin")
+        stamp = path.stat().st_mtime_ns
+        path.unlink()
+        path.write_bytes(b"y" * 1000)  # same size, restored mtime, new file
+        os.utime(path, ns=(stamp, stamp))
+        status, headers, _ = self.req("HEAD", "/files/o.bin", headers=ident)
+        self.assertEqual(headers["x-rc-have"], "0")
+
     def test_resume_from_partial(self):
         data = bytes(i % 256 for i in range(1000))
         status, _, body = self.req(

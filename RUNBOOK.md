@@ -314,7 +314,9 @@ Android share target (`UploadActivity`/`UploadLogic`). Change one, check the oth
     a *different* file of the same name resolves to a different temp and never merges
     into the new upload.
 - `HEAD /files/<path>` (same `X-Rc-Id`) answers `X-Rc-Have`: bytes already held in the
-  temp, 0 if none. Clients probe before and between PUTs and send from that offset. A
+  temp, 0 if none. After finalize it answers the full size for as long as the file it
+  became is untouched (until a restart), so a lost final reply costs no re-send. Clients
+  probe before and between PUTs and send from that offset. A
   failed probe means *unknown*, not zero — re-probe rather than restart at 0, which
   would truncate the held partial.
 - Responses: a PUT that leaves the temp short of the total returns
