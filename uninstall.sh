@@ -25,9 +25,10 @@ esac
 
 # stop any live RC sessions
 if [ -n "$TMUX_BIN" ] && [ -x "$TMUX_BIN" ]; then
-  "$TMUX_BIN" list-sessions -F '#{session_name}' 2>/dev/null \
-    | grep '^rc-' \
-    | while read -r s; do "$TMUX_BIN" kill-session -t "$s"; done
+  # list-sessions exits 1 when no tmux server is running, and that must not end the script
+  { "$TMUX_BIN" list-sessions -F '#{session_name}' 2>/dev/null || true; } \
+    | { grep '^rc-' || true; } \
+    | while read -r s; do "$TMUX_BIN" kill-session -t "=$s"; done
 fi
 
 # remove the turn-state hook (leaves any other hooks, e.g. unrelated tools, intact)
