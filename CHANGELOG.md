@@ -9,8 +9,9 @@ Human-facing chronological record; newest first. One entry per change — what a
   disk-full or stalled PUT answers 200 and the page reloaded as success with nothing saved; a lost
   final reply re-sent the whole file; an app build older than the tag probably dies on blob:.
   Panel (gpt-5.6-sol, grok-4.6, gemini-3.1-pro) found the finished-upload record unbounded, so it
-  is now one entry per target, capped at 256, and checked against inode as well as size and
-  mtime; a temp that exists, even empty, outranks it. Two Claude leads were refuted: the page
+  is now one entry per target, capped at 256, and checked against size and mtime (a same-size
+  overwrite with a restored mtime is not detectable from metadata, and an inode check failed on
+  Linux CI, where an unlinked inode is reused at once); a temp that exists, even empty, outranks it. Two Claude leads were refuted: the page
   never PUTs at offset == total, and the temp suffix is 20 bytes whatever the id.
 - 2026-12-16: The watchdog's macOS notification passes its title and message to osascript as
   arguments, and logs a failed send (bug hunt ops-1). Why: it built the script with Python repr,
