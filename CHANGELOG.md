@@ -2,6 +2,20 @@
 
 Human-facing chronological record; newest first. One entry per change — what and why.
 
+- 2026-12-16: Share hardening (bug hunt share-2, share-4, share-5, share-6, share-8, frontend-3,
+  sessions-6, http-7, part of http-5). Why: an uploaded .html or .svg ran script in the
+  launcher's own origin, where it could read cookie-authenticated routes, so files now carry
+  `nosniff` and HTML, SVG and XML a `sandbox allow-scripts` CSP (opaque origin); pages send
+  `Referrer-Policy: no-referrer` and the files page drops `?token=` from its address. A symlink
+  in the temp slot is refused, `;` stays in a file name (urlsplit), one broken cookie no longer
+  hides the token, a non-ASCII token is a 403 instead of a handler crash, control characters in
+  a name are escaped in the audit log, NAME_RE rejects a trailing newline, a refused HEAD sends
+  no body that would corrupt the next request, and /create and /addroot answer `failed` on an
+  OS error. Not yet: http-5's malformed-target 400 and a per-request 500 boundary.
+  Panel (gpt-5.6-sol, grok-4.6, gemini-3.1-pro) found the CSP was keyed on a short extension
+  list, so .xht and .svgz escaped it; it now keys on the Content-Type sent. Also taken from it:
+  C1 control characters are escaped in the log, the temp is opened with O_NOFOLLOW (the islink
+  check alone raced), and NAME_RE keeps its `^` (the swap to `\Z` had dropped it).
 - 2026-12-16: Uploads report what was stored (bug hunt share-1, share-3, android-1 stopgap). The
   files page counts a slice only when the reply says it arrived; HEAD reads a finished upload as
   complete while the file is untouched; names over 235 bytes are refused at pick; a WebView

@@ -56,6 +56,8 @@ var REL=__REL__,ut=document.getElementById('ut'),st=document.getElementById('st'
 // The Android wrapper tags its UA; there the WebView's DownloadManager saves the file and
 // the app calls rcDownloadDone() when it finishes. Elsewhere the page fetches the bytes
 // itself so it can show progress and confirm, then hands them to a download link.
+// the first load may carry ?token=; the cookie is set now, so keep it out of history
+if(/[?&]token=/.test(location.search))history.replaceState({},'',location.pathname);
 var IS_APP=/rc-launcher-app/.test(navigator.userAgent),BUSY=false;
 // An app build older than that tag: its downloader takes http URLs only and dies on the
 // blob: link below, so a bare WebView is left to navigate.
