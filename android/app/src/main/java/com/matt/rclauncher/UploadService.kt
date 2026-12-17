@@ -128,10 +128,11 @@ class UploadService : Service() {
             if (uris.isEmpty()) return
             val clip = android.content.ClipData.newRawUri("files", uris[0])
             uris.drop(1).forEach { clip.addItem(android.content.ClipData.Item(it)) }
-            val intent = Intent(context, UploadService::class.java)
-                .setClipData(clip)
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                .putExtra(EXTRA_FOLDER, folder)
+            val intent = Intent(context, UploadService::class.java).apply {
+                clipData = clip  // setClipData returns void, so it cannot be chained
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                putExtra(EXTRA_FOLDER, folder)
+            }
             context.startForegroundService(intent)
         }
     }
