@@ -30,6 +30,10 @@ class UploadActivity : Activity() {
     private lateinit var bar: ProgressBar
     private lateinit var status: TextView
 
+    // Set when the user backs out. The worker checks it between requests and inside the
+    // send loop, so Back stops the upload instead of leaving it running with no screen.
+    @Volatile private var cancelled = false
+
     // (base, token) parsed from the URL MainActivity persisted on paste. No token is baked
     // into CI APKs (public repo, world-downloadable artifacts), so the pasted credential is
     // the only source — and it also carries the right host if it differs from RC_HOST.
@@ -65,10 +69,17 @@ class UploadActivity : Activity() {
         if (creds == null) { toast("no token — open Remote Control once and paste it"); finish(); return }
         thread {
             var ok = 0
-            uris.forEachIndexed { i, uri ->
-                val name = displayName(uri)
-                ui { title.text = if (uris.size == 1) name else "${i + 1}/${uris.size}  $name"; bar.progress = 0 }
-                if (uploadOne(uri)) ok++
+            // One boundary for the whole batch: an exception on this thread would otherwise
+            // take the process down, MainActivity and its page with it.
+            try {
+                uris.forEachIndexed { i, uri ->
+                    if (cancelled) return@forEachIndexed
+                    val name = displayName(uri)
+                    ui { title.text = if (uris.size == 1) name else "${i + 1}/${uris.size}  $name"; bar.progress = 0 }
+                    if (uploadOne(uri, name)) ok++
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "upload batch failed", e)
             }
             ui {
                 title.text = "Uploaded $ok/${uris.size} to rc-share"
@@ -78,11 +89,18 @@ class UploadActivity : Activity() {
         }
     }
 
-    private fun uploadOne(uri: Uri): Boolean {
-        val name = displayName(uri)
+    // Back, or the end of the batch. Not a rotation: the manifest keeps this Activity
+    // across configuration changes, so the worker and its screen stay together.
+    override fun finish() {
+        cancelled = true
+        super.finish()
+    }
+
+    private fun uploadOne(uri: Uri, name: String): Boolean {
         val total = fileSize(uri)
         if (total < 0) {  // unknown size -> can't resume; single buffered attempt, with retry
             repeat(4) { a ->
+                if (cancelled) return false
                 if (a > 0) { ui { status.text = "link dropped — retry $a…" }; Thread.sleep(1500) }
                 if (putWhole(uri, name)) return true
             }
@@ -96,12 +114,25 @@ class UploadActivity : Activity() {
         // Resume via the pure policy in UploadLogic.kt: probe what the server holds (HEAD), PUT
         // the rest from there; a dropped link keeps the partial so the next attempt picks up.
         val rid = "$total-${lastModified(uri)}"  // key the resume so a stale same-name partial isn't merged onto
-        return resumeUpload(
-            total,
-            probe = { serverHave(name, rid) },
-            send = { off -> putFrom(uri, name, off, total, rid) },
-            onRetry = { ui { status.text = "link dropped — resuming…" }; Thread.sleep(1500) },
-        )
+        // one writer per file in this process: a second share of the same file while the
+        // first is sending would interleave on one server temp and finish with a gap
+        val key = "$name|$rid"
+        if (!active.claim(key)) {
+            ui { status.text = "already uploading — skipped" }
+            Thread.sleep(800)
+            return false
+        }
+        try {
+            return resumeUpload(
+                total,
+                probe = { serverHave(name, rid) },
+                send = { off -> putFrom(uri, name, off, total, rid) },
+                onRetry = { ui { status.text = "link dropped — resuming…" }; Thread.sleep(1500) },
+                cancelled = { cancelled },
+            )
+        } finally {
+            active.release(key)
+        }
     }
 
     private fun serverHave(name: String, rid: String): Long = try {
@@ -130,6 +161,7 @@ class UploadActivity : Activity() {
             conn.outputStream.use { out ->
                 val buf = ByteArray(65536); var sent = offset; var last = (offset * 100 / total).toInt(); var n: Int
                 while (input.read(buf).also { n = it } >= 0) {
+                    if (cancelled) throw java.io.IOException("cancelled")  // the partial is kept
                     out.write(buf, 0, n); sent += n
                     val pct = (sent * 100 / total).toInt()
                     if (pct != last) {
@@ -140,9 +172,8 @@ class UploadActivity : Activity() {
             }
         }
         // finalized only when the server says so — a 200 can be a partial write ({"done":false})
-        conn.responseCode == 200 && conn.inputStream.use {
-            it.readBytes().decodeToString().filterNot(Char::isWhitespace).contains("\"done\":true")
-        }
+        val code = conn.responseCode
+        code == 200 && isDone(code, conn.inputStream.use { it.readBytes().decodeToString() })
     } catch (e: Exception) { Log.w(TAG, "PUT failed", e); false }
 
     private fun putWhole(uri: Uri, name: String): Boolean = try {
@@ -154,7 +185,8 @@ class UploadActivity : Activity() {
         }
         ui { bar.isIndeterminate = false; bar.progress = 0 }
         conn.outputStream.use { it.write(bytes) }
-        conn.responseCode == 200
+        val code = conn.responseCode
+        code == 200 && isDone(code, conn.inputStream.use { it.readBytes().decodeToString() })
     } catch (e: Exception) { Log.w(TAG, "PUT(whole) failed", e); false }
 
     private fun url(name: String): URL {
@@ -194,19 +226,22 @@ class UploadActivity : Activity() {
             i.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
         else @Suppress("DEPRECATION") i.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM).orEmpty()
 
+    // The sending app owns the provider behind these queries: it can revoke the grant or
+    // die mid-batch, and the query then throws. Each falls back instead of raising.
     private fun displayName(uri: Uri): String {
-        contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-            if (it.moveToFirst() && !it.isNull(0)) return it.getString(0)
-        }
-        return uri.lastPathSegment?.substringAfterLast('/') ?: "upload.bin"
+        val shown: String? = try {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+                if (it.moveToFirst() && !it.isNull(0)) it.getString(0) else null
+            }
+        } catch (e: Exception) { Log.w(TAG, "name query failed", e); null }
+        return safeName(shown ?: uri.lastPathSegment)
     }
 
-    private fun fileSize(uri: Uri): Long {
+    private fun fileSize(uri: Uri): Long = try {
         contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use {
-            if (it.moveToFirst() && !it.isNull(0)) return it.getLong(0)
-        }
-        return -1
-    }
+            if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else -1L
+        } ?: -1L
+    } catch (e: Exception) { Log.w(TAG, "size query failed", e); -1L }
 
     private fun lastModified(uri: Uri): Long = try {
         contentResolver.query(uri, arrayOf(DocumentsContract.Document.COLUMN_LAST_MODIFIED), null, null, null)?.use {
@@ -223,5 +258,8 @@ class UploadActivity : Activity() {
 
     private fun toast(m: String) = Toast.makeText(this, m, Toast.LENGTH_SHORT).show()
 
-    companion object { private const val TAG = "rc-upload" }
+    companion object {
+        private const val TAG = "rc-upload"
+        private val active = ActiveUploads()  // process-wide, so a second Activity sees it
+    }
 }

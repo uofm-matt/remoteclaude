@@ -2,6 +2,18 @@
 
 Human-facing chronological record; newest first. One entry per change — what and why.
 
+- 2026-12-16: Android app fixes (bug hunt android-1 to android-8, frontend-6). Why: a blob: link
+  reached DownloadManager and killed the app (non-http links are now refused with a toast, and
+  enqueue is guarded); downloads were saved under a name guessed from the Content-Type, so
+  .tar.gz became .tar (the URL's last segment is used); any HTTP error drew "Can't reach Remote
+  Control" and a resume redrew it (only 401 and 403 do, and a resume reloads the launcher URL);
+  a long-press that pinned a project also opened the token dialog (it opens from the error
+  screen only, and the page cancels the press on touchcancel); a resume reloaded the files page
+  mid-upload (it asks `rcBusy()` first). Share uploads: one writer per file per process, Back
+  cancels, the worker has a top-level catch and guarded provider queries, an unknown-size
+  upload needs `"done":true`, and the stored name is the base name only. sideload.sh fails when
+  the install fails and prints the installed build; CI stamps versionCode with the run number
+  and versionName with the commit, shown in the token dialog. Device checks still to do.
 - 2026-12-16: install, uninstall and guard fixes (bug hunt ops-2, ops-3, ops-4, ops-7, ops-8, shim
   half of ops-6). Why: install.sh assigned bash's read-only GROUPS array, so RC_PROJECT_GROUPS
   was never honoured; a re-run reset every setting it was not re-exported (it now keeps the
