@@ -405,6 +405,6 @@ def create(proj: str) -> tuple[str, str | None]:
         os.makedirs(path)
     except FileExistsError:  # an existing project, or a second tap racing the first
         return "exists", None
-    subprocess.run([cfg.GIT, "init", "-q"], cwd=path, capture_output=True)
+    rc_git.init(path)
     Path(path, "CLAUDE.md").write_text(f"# {proj}\n")
     return "created", None
