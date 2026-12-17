@@ -551,13 +551,9 @@ before you schedule from a stale entry: check the claim still holds, then act.
 
 Findings and repro scripts: `.claude/bughunt-2026-12-16/` (local, not tracked). Delete a line when its fix lands.
 
-- sessions-2 (medium, confirmed): TTLCache never caches a None result, so non-repo and timed-out projects re-fork git on every /status poll (`rc_config.py:336`)
-- sessions-3 (medium, confirmed): SubagentStop and SessionStart are mapped to "idle", so a remote turn reads idle while it is still running (`rc_state.py:27`)
 - sessions-4 (medium, confirmed): A symlinked project dir is listed and launchable, but the desk scan, the trust key and the resume check all use the unresolved path (`rc_config.py:274`)
-- sessions-5 (medium, confirmed): One repo whose `git status` output is not UTF-8 takes down /status and the launcher page for every project (`rc_git.py:43`)
-- http-3 (low, confirmed): Launcher page reports '✓ launched' and '✕ closed' when the server answered 404 unknown project (`rc_page.py:216`)
+- sessions-5 (medium, confirmed; the non-UTF-8 decode half was fixed 2026-12-16, create() and snapshot() still raise when git is missing): One repo whose `git status` output is not UTF-8 takes down /status and the launcher page for every project (`rc_git.py:43`)
 - http-5 (low, confirmed; the non-ASCII token crash and the /create /addroot errors were fixed 2026-12-16, the request-target parse and a per-request 500 boundary remain): Malformed credentials or request targets raise out of the handler: zero-byte reply and a traceback instead of 403/400, reachable without the token (`rc_launcher.py:103`)
-- frontend-5 (low, plausible): Every poll rebuilds and re-sorts the launcher rows, so a tap or a close can land on a different project (`rc_page.py:257`)
 - frontend-6 (low, plausible): In the Android app, the long-press that pins a project also opens the token dialog (`rc_page.py:151`)
 - android-1 (high, plausible; page stopgap landed 2026-12-16, app guard is batch 7): File tap kills the app: download() throws on a blob: URL, which is what the page hands a wrapper built before the UA tag (`android/app/src/main/java/com/matt/rclauncher/MainActivity.kt:202`)
 - android-2 (medium, plausible): A recreated UploadActivity (or a second share of the same file) starts another upload thread on the same .rcpart, and the server finalizes a file with a zero gap (`android/app/src/main/java/com/matt/rclauncher/UploadActivity.kt:66`)
@@ -570,7 +566,6 @@ Findings and repro scripts: `.claude/bughunt-2026-12-16/` (local, not tracked). 
 - ops-2 (medium, confirmed): install.sh assigns to bash's special GROUPS variable, so RC_PROJECT_GROUPS is never honoured and the plist gets the user's primary GID (`install.sh:16`)
 - ops-3 (medium, confirmed): uninstall.sh aborts before removing the settings.json hook when no rc-* tmux session exists (`uninstall.sh:28`)
 - ops-4 (medium, plausible): systemd unit uses the default KillMode, so --reload or any launcher restart kills the tmux server and every live RC session on Linux (`install.sh:143`)
-- ops-5 (medium, confirmed): State hook paints a working session idle on SubagentStop and on SessionStart after a mid-turn compact (`rc_state_hook.py:33`)
 - ops-6 (medium, confirmed): Desk guard fails open: wrong session name for grouped, added-root and wrong-case paths, and the shim reads python's own exit 2 as the 'fresh' choice (`rc_guard.py:99`)
 - ops-7 (low, confirmed): Re-running install.sh resets every setting not re-exported, and unescaped values can produce an invalid plist that leaves the watchdog unloaded (`install.sh:121`)
 - ops-8 (low, confirmed): LaunchAgent logs live in /tmp, where the macOS tmp cleaner unlinks them under the running launcher (`install.sh:106`)

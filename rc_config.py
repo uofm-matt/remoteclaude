@@ -320,14 +320,14 @@ class TTLCache[T]:
         # instead of each forking the work (the page's 5s poll fires whether or not the
         # last one finished, so a slow scan used to fan out into parallel git forks).
         with self._lock:
-            if (hit := self._fresh(args)) is not None:
-                return hit
+            if hit := self._fresh(args):
+                return hit[0]
             gen = self._gen
             gate = self._inflight.setdefault(args, threading.Lock())
         with gate:
             with self._lock:
-                if (hit := self._fresh(args)) is not None:
-                    return hit
+                if hit := self._fresh(args):
+                    return hit[0]
             value = self._fn(*args)
             with self._lock:
                 # an invalidate() while we computed bumped the generation: this result is
@@ -338,9 +338,10 @@ class TTLCache[T]:
                 self._inflight.pop(args, None)
         return value
 
-    def _fresh(self, args: tuple) -> T | None:
+    def _fresh(self, args: tuple) -> tuple[T] | None:
+        """The cached value in a one-tuple, so a cached None is a hit and not a miss."""
         hit = self._cache.get(args)
-        return hit[1] if hit and hit[0] > time.monotonic() else None
+        return (hit[1],) if hit and hit[0] > time.monotonic() else None
 
     def invalidate(self) -> None:
         with self._lock:

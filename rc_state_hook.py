@@ -31,6 +31,10 @@ def main() -> None:
 
     # an event the vocabulary lacks must crash, not paint "working"
     state = STATE[event]
+    if state is None or (
+        event == "SessionStart" and payload.get("source") == "compact"
+    ):
+        return
     # Notification covers two very different things: a BLOCKED turn (permission
     # request, a question) and the mere "Claude is waiting for your input" idle ping
     # after a turn ends. Under bypassPermissions the idle ping is nearly the only one

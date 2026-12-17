@@ -310,6 +310,18 @@ class FunctionTest(unittest.TestCase):
         self.assertIn('<a href="/files/my%20file">my file</a>', page)
         self.assertNotIn("%2520", page)
 
+    def test_ttl_cached_remembers_a_none_result(self):
+        # git_state returns None for a non-repo; re-running it on every poll forked git
+        calls = []
+
+        @rc_config.ttl_cached(lambda: 60.0)
+        def fn(x):
+            calls.append(x)
+
+        self.assertIsNone(fn("a"))
+        self.assertIsNone(fn("a"))
+        self.assertEqual(calls, ["a"])
+
     def test_ttl_cached_is_single_flight_under_concurrent_misses(self):
         # two threads missing the same key at once must produce ONE computation — the
         # page's 5s poll fires whether or not the last one finished, so without this a

@@ -18,13 +18,15 @@ STATE_TTL = float(os.environ.get("RC_STATE_TTL", "3600"))
 # turn state -> priority; these keys are the entire state vocabulary
 RANK = MappingProxyType({"working": 3, "waiting": 2, "idle": 1})
 
-# Claude Code hook event -> turn state (every value must be a RANK key)
+# Claude Code hook event -> turn state (every value is a RANK key, or None for no change)
 EVENT_STATE = MappingProxyType(
     {
         "UserPromptSubmit": "working",
         "Notification": "waiting",
         "Stop": "idle",
-        "SubagentStop": "idle",
+        # a subagent finishing, or a compact starting a session mid-turn, says nothing about
+        # the turn, so the state stays as it was (None); only Stop ends a turn
+        "SubagentStop": None,
         "SessionStart": "idle",
     }
 )
