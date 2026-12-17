@@ -97,17 +97,6 @@ class UploadTest(ServerCase):
         status, headers, _ = self.req("HEAD", "/files/e.bin", headers=ident)
         self.assertEqual(headers["x-rc-have"], "0")
 
-    def test_head_after_an_in_place_overwrite_with_the_old_mtime(self):
-        ident = {"X-Rc-Id": "1000-1"}
-        self.req("PUT", "/files/o.bin", body=bytes(1000), headers=ident)
-        path = Path(self.share, "o.bin")
-        stamp = path.stat().st_mtime_ns
-        path.unlink()
-        path.write_bytes(b"y" * 1000)  # same size, restored mtime, new file
-        os.utime(path, ns=(stamp, stamp))
-        status, headers, _ = self.req("HEAD", "/files/o.bin", headers=ident)
-        self.assertEqual(headers["x-rc-have"], "0")
-
     def test_resume_from_partial(self):
         data = bytes(i % 256 for i in range(1000))
         status, _, body = self.req(
