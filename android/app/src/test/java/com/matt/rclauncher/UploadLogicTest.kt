@@ -111,4 +111,59 @@ class UploadLogicTest {
         skipFully(input, 5000)  // must terminate on EOF, not loop forever
         assertEquals(-1, input.read())
     }
+
+    // --- cancel, completion, names, one writer per file ---
+
+    @Test
+    fun aCancelledUploadStopsBeforeTheNextRequest() {
+        var probes = 0
+        val sent = mutableListOf<Long>()
+        var cancel = false
+        val ok = resumeUpload(
+            1000L,
+            probe = { probes++; 0L },
+            send = { sent.add(it); cancel = true; false },  // Back pressed during the PUT
+            cancelled = { cancel },
+        )
+        assertFalse(ok)
+        assertEquals(listOf(0L), sent)
+        assertEquals(1, probes)  // no further HEAD or PUT once cancelled
+    }
+
+    @Test
+    fun cancelledBeforeStartSendsNothing() {
+        val sent = mutableListOf<Long>()
+        assertFalse(resumeUpload(1000L, probe = { 0L }, send = { sent.add(it); true }, cancelled = { true }))
+        assertTrue(sent.isEmpty())
+    }
+
+    @Test
+    fun onlyAFinalizedReplyCountsAsDone() {
+        assertTrue(isDone(200, "{\"ok\": true, \"done\": true, \"name\": \"a\"}"))
+        // a short write answers 200 too
+        assertFalse(isDone(200, "{\"ok\": true, \"done\": false, \"have\": 10}"))
+        assertFalse(isDone(200, ""))
+        assertFalse(isDone(500, "{\"done\":true}"))
+    }
+
+    @Test
+    fun aSharedNameIsReducedToItsBaseName() {
+        assertEquals("photo.jpg", safeName("photo.jpg"))
+        assertEquals("passwd", safeName("../../etc/passwd"))
+        assertEquals("x.txt", safeName("sub/dir/x.txt"))
+        assertEquals("x.txt", safeName("C:\\Users\\me\\x.txt"))
+        assertEquals("upload.bin", safeName(".."))
+        assertEquals("upload.bin", safeName("dir/"))
+        assertEquals("upload.bin", safeName(null))
+    }
+
+    @Test
+    fun oneWriterPerFileAtATime() {
+        val active = ActiveUploads()
+        assertTrue(active.claim("a.bin|10-1"))
+        assertFalse(active.claim("a.bin|10-1"))   // the same file again, still sending
+        assertTrue(active.claim("a.bin|10-2"))    // a different file of that name
+        active.release("a.bin|10-1")
+        assertTrue(active.claim("a.bin|10-1"))    // free again once the first finished
+    }
 }

@@ -15,12 +15,14 @@ import java.io.InputStream
  * @param probe   bytes the server already holds, or -1 on a failed / non-200 HEAD
  * @param send    PUT the file from the given offset; returns true once the server finalizes it
  * @param onRetry backoff between attempts (a sleep + UI update in the app; a no-op in tests)
+ * @param cancelled true once the user backed out; checked before every probe and send
  */
 internal fun resumeUpload(
     total: Long,
     probe: () -> Long,
     send: (Long) -> Boolean,
     onRetry: () -> Unit = {},
+    cancelled: () -> Boolean = { false },
 ): Boolean {
     // The server rejects total <= 0 with 400, and have(0) >= total(0) would otherwise report
     // success without a single byte sent — an empty file must fail here, not fake an upload.
@@ -29,6 +31,7 @@ internal fun resumeUpload(
     var stalls = 0
     var lastHave = -1L
     while (stalls < maxStalls) {
+        if (cancelled()) return false
         val have = probe()
         if (have >= total) return true
         if (have < 0) {            // probe failed: unknown, not zero — never PUT from 0
@@ -38,6 +41,7 @@ internal fun resumeUpload(
         }
         stalls = if (have > lastHave) 0 else stalls + 1
         lastHave = have
+        if (cancelled()) return false
         if (send(have)) return true
         onRetry()
     }
@@ -71,4 +75,35 @@ internal fun skipFully(input: InputStream, n: Long) {
             left -= r
         }
     }
+}
+
+/**
+ * True only when the server says the file was finalized. A 200 also answers a PUT that
+ * ended short (disk full, stalled body) with {"done":false}, so the status alone proves
+ * nothing was stored.
+ */
+internal fun isDone(code: Int, body: String): Boolean =
+    code == 200 && body.filterNot(Char::isWhitespace).contains("\"done\":true")
+
+/**
+ * The name a shared file is stored under: the base name only. The sending app chooses the
+ * display name, and one with a slash in it would otherwise write into a subfolder of the
+ * share, over whatever is there.
+ */
+internal fun safeName(display: String?): String {
+    val base = display.orEmpty().substringAfterLast('/').substringAfterLast('\\').trim()
+    return if (base.isEmpty() || base == "." || base == "..") "upload.bin" else base
+}
+
+/**
+ * The uploads running in this process, by key (file name plus resume id). A second share of
+ * the same file while the first is still sending would put two writers on one server temp,
+ * and each truncates it to its own offset, so the file can finish with a gap.
+ */
+internal class ActiveUploads {
+    private val keys = HashSet<String>()
+
+    @Synchronized fun claim(key: String): Boolean = keys.add(key)
+
+    @Synchronized fun release(key: String) { keys.remove(key) }
 }

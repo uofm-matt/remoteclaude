@@ -150,7 +150,7 @@ function row(n){
   // synthetic click that lands on the re-rendered row doesn't also launch the project.
   let t;const s0=()=>{t=setTimeout(()=>togglePin(n),550);},c0=()=>clearTimeout(t);
   li.addEventListener('touchstart',s0,{passive:true});li.addEventListener('touchend',c0);
-  li.addEventListener('touchmove',c0,{passive:true});
+  li.addEventListener('touchmove',c0,{passive:true});li.addEventListener('touchcancel',c0);
   li.addEventListener('mousedown',s0);li.addEventListener('mouseup',c0);li.addEventListener('mouseleave',c0);
   li.addEventListener('contextmenu',e=>e.preventDefault());
   return li;
