@@ -248,9 +248,9 @@ class Handler(BaseHTTPRequestHandler):
         have = 0
         if _is_files(u.path):
             rel = u.path.removeprefix("/files")
-            _, tmp = rc_share.part_paths(rel, self.headers.get("X-Rc-Id", ""))
-            if tmp:
-                have = rc_share.have(tmp)
+            target, tmp = rc_share.part_paths(rel, self.headers.get("X-Rc-Id", ""))
+            if target is not None:
+                have = rc_share.resume_offset(tmp, target)
         self.send_response(200)
         self.send_header("X-Rc-Have", str(have))
         self.send_header("Content-Length", "0")
@@ -332,7 +332,7 @@ class Handler(BaseHTTPRequestHandler):
             self.close_connection = True
         now = rc_share.have(tmp)
         if now >= total:
-            os.replace(tmp, target)
+            rc_share.finalize(tmp, target)
             cfg.log_event("upload", os.path.relpath(target, cfg.SHARE), "ok")
             return self._json(
                 {"ok": True, "done": True, "name": os.path.basename(target)}

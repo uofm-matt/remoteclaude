@@ -551,9 +551,7 @@ before you schedule from a stale entry: check the claim still holds, then act.
 
 Findings and repro scripts: `.claude/bughunt-2026-12-16/` (local, not tracked). Delete a line when its fix lands.
 
-- share-1 (medium, confirmed): Files page counts any HTTP 200 as a stored slice, so a server-side write failure or timed-out body is reported as a successful upload, or retried forever (`rc_files_page.py:91`)
 - share-2 (medium, confirmed): Share files are served inline from the launcher origin with their guessed MIME type, so an HTML or SVG file in rc-share runs script with full launcher authority (`rc_launcher.py:283`)
-- share-3 (low, confirmed): HEAD reports 0 once an upload has finalized, so a lost final response makes both clients re-send the whole file (`rc_launcher.py:253`)
 - share-4 (low, confirmed): The .rcpart temp path is never confinement-checked: a symlink named <name>.rcpart lets HEAD read the size of, and PUT overwrite or create, a file outside the share (`rc_share.py:60`)
 - share-5 (low, confirmed): urlparse() drops ';params' from the last path segment, so /files/notes;old.txt acts on /files/notes, and DELETE removes the wrong file (`rc_launcher.py:234`)
 - share-6 (low, confirmed): One cookie from another service on the same host that SimpleCookie rejects turns every cookie-authenticated request into a 403 or a dropped connection (`rc_launcher.py:105`)
@@ -569,7 +567,7 @@ Findings and repro scripts: `.claude/bughunt-2026-12-16/` (local, not tracked). 
 - frontend-3 (medium, confirmed): An HTML or SVG file in the share runs script in the launcher's origin with the owner's cookie (`rc_files_page.py:63`)
 - frontend-5 (low, plausible): Every poll rebuilds and re-sorts the launcher rows, so a tap or a close can land on a different project (`rc_page.py:257`)
 - frontend-6 (low, plausible): In the Android app, the long-press that pins a project also opens the token dialog (`rc_page.py:151`)
-- android-1 (high, plausible): File tap kills the app: download() throws on a blob: URL, which is what the page hands a wrapper built before the UA tag (`android/app/src/main/java/com/matt/rclauncher/MainActivity.kt:202`)
+- android-1 (high, plausible; page stopgap landed 2026-12-16, app guard is batch 7): File tap kills the app: download() throws on a blob: URL, which is what the page hands a wrapper built before the UA tag (`android/app/src/main/java/com/matt/rclauncher/MainActivity.kt:202`)
 - android-2 (medium, plausible): A recreated UploadActivity (or a second share of the same file) starts another upload thread on the same .rcpart, and the server finalizes a file with a zero gap (`android/app/src/main/java/com/matt/rclauncher/UploadActivity.kt:66`)
 - android-3 (medium, plausible): Back does not cancel a share upload, and the orphaned worker then dies on an unguarded provider query and takes the process with it (`android/app/src/main/java/com/matt/rclauncher/UploadActivity.kt:198`)
 - android-4 (low, confirmed): sideload.sh reports done and relaunches the old app when the install fails, and builds cannot be told apart (`android/sideload.sh:48`)

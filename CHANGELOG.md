@@ -2,6 +2,16 @@
 
 Human-facing chronological record; newest first. One entry per change — what and why.
 
+- 2026-12-16: Uploads report what was stored (bug hunt share-1, share-3, android-1 stopgap). The
+  files page counts a slice only when the reply says it arrived; HEAD reads a finished upload as
+  complete while the file is untouched; names over 235 bytes are refused at pick; a WebView
+  without the app's UA tag navigates to a file instead of being handed a blob: link. Why: a
+  disk-full or stalled PUT answers 200 and the page reloaded as success with nothing saved; a lost
+  final reply re-sent the whole file; an app build older than the tag probably dies on blob:.
+  Panel (gpt-5.6-sol, grok-4.6, gemini-3.1-pro) found the finished-upload record unbounded, so it
+  is now one entry per target, capped at 256, and checked against inode as well as size and
+  mtime; a temp that exists, even empty, outranks it. Two Claude leads were refuted: the page
+  never PUTs at offset == total, and the temp suffix is 20 bytes whatever the id.
 - 2026-12-16: The watchdog's macOS notification passes its title and message to osascript as
   arguments, and logs a failed send (bug hunt ops-1). Why: it built the script with Python repr,
   whose single quotes AppleScript rejects, so no banner had ever appeared.
