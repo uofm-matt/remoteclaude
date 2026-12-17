@@ -2,6 +2,13 @@
 
 Human-facing chronological record; newest first. One entry per change — what and why.
 
+- 2026-12-16: tmux pane and window commands now target `=name:` (bug hunt sessions-1). Why:
+  tmux reads `=` only in a target's session part for send-keys, capture-pane, set-option and
+  list-panes, so since 3256853 no stop ever sent Ctrl-C (every one waited 5 s and killed), a
+  startup death always read "exited immediately", the resume prompt was never answered, and a
+  dead launch could pass as "launched" on a longer-named sibling. death_reason also reads
+  scrollback, because tmux's "Pane is dead" line scrolls a one-line error off the screen.
+  tests/test_tmux_real.py drives a real tmux on a private socket; CI installs tmux for it.
 - 2026-12-16: Recorded the bug hunt's 35 open findings in TODO.md and its one refuted claim in
   .claude/refutations.md. Why: the report lives in an untracked folder.
 - 2026-11-15: Files-page upload queue fixed, after the gate on e1b2767...main. One batch runs at a

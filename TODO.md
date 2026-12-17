@@ -558,7 +558,6 @@ Findings and repro scripts: `.claude/bughunt-2026-12-16/` (local, not tracked). 
 - share-5 (low, confirmed): urlparse() drops ';params' from the last path segment, so /files/notes;old.txt acts on /files/notes, and DELETE removes the wrong file (`rc_launcher.py:234`)
 - share-6 (low, confirmed): One cookie from another service on the same host that SimpleCookie rejects turns every cookie-authenticated request into a 403 or a dropped connection (`rc_launcher.py:105`)
 - share-8 (low, confirmed): Decoded file names are written to the audit log unescaped, so a %0A in an upload or delete name forges log lines (`rc_launcher.py:336`)
-- sessions-1 (high, confirmed): tmux `-t =name` does not resolve for pane-type commands, so Ctrl-C, capture-pane and remain-on-exit never reach the session (`rc_tmux.py:70`)
 - sessions-2 (medium, confirmed): TTLCache never caches a None result, so non-repo and timed-out projects re-fork git on every /status poll (`rc_config.py:336`)
 - sessions-3 (medium, confirmed): SubagentStop and SessionStart are mapped to "idle", so a remote turn reads idle while it is still running (`rc_state.py:27`)
 - sessions-4 (medium, confirmed): A symlinked project dir is listed and launchable, but the desk scan, the trust key and the resume check all use the unresolved path (`rc_config.py:274`)
