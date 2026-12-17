@@ -87,6 +87,14 @@ l.href=u;l.download=name;document.body.appendChild(l);l.click();l.remove();
 setTimeout(function(){URL.revokeObjectURL(u);},60000);
 statusLater('\\u2713 downloaded '+name+' ('+hum(b.size)+')');
 }catch(e){statusLater('\\u2717 '+name+' failed');}finally{BUSY=false;}}
+// In the Android app the picked files go to a background service, which reports here: show
+// its progress, and reload the listing once a batch that stored something has finished.
+var NWAS=false;
+window.rcNativeUpload=function(s){
+if(s.active){NWAS=true;status('\\u2b06 '+(s.done+s.failed+1)+'/'+s.total+' '+s.current+' '+s.percent+'%');return;}
+if(!NWAS)return;NWAS=false;
+statusLater(s.done+' uploaded'+(s.failed?', '+s.failed+' failed':''));
+if(s.done)setTimeout(function(){if(!window.rcBusy())location.reload();},800);};
 function sleep(ms){return new Promise(function(r){setTimeout(r,ms);});}
 __UPLOAD__
 function putSlice(url,fl,off,end,total,rid){return new Promise(function(res){
