@@ -65,10 +65,10 @@ def have(tmp: str) -> int:
     return os.path.getsize(tmp) if os.path.isfile(tmp) else 0
 
 
-# target -> (temp, size, mtime_ns, inode) of its latest finalized upload; one entry per
+# target -> (temp, size, mtime_ns) of its latest finalized upload; one entry per
 # target, newest FINISHED_MAX kept. In memory: losing it on restart only costs a re-send.
 FINISHED_MAX = 256
-_finished: dict[str, tuple[str, int, int, int]] = {}
+_finished: dict[str, tuple[str, int, int]] = {}
 
 
 def finalize(tmp: str, target: str) -> None:
@@ -79,7 +79,7 @@ def finalize(tmp: str, target: str) -> None:
     with contextlib.suppress(OSError):  # the upload is stored whether or not this works
         st = os.stat(target)
         _finished.pop(target, None)
-        _finished[target] = tmp, st.st_size, st.st_mtime_ns, st.st_ino
+        _finished[target] = tmp, st.st_size, st.st_mtime_ns
         while len(_finished) > FINISHED_MAX:
             del _finished[next(iter(_finished))]
 
@@ -94,7 +94,7 @@ def resume_offset(tmp: str, target: str) -> int:
     if done and done[0] == tmp:
         with contextlib.suppress(OSError):
             st = os.stat(target)
-            if (st.st_size, st.st_mtime_ns, st.st_ino) == done[1:]:
+            if (st.st_size, st.st_mtime_ns) == done[1:]:
                 return st.st_size
     return 0
 
