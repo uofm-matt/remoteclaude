@@ -70,3 +70,8 @@ class LauncherPageTest(unittest.TestCase):
 
     def test_a_second_finger_still_down_holds_the_rows_still(self):
         self.assertEqual(self.seen["poll_two_fingers"]["during"], 0)
+
+    def test_settings_names_the_app_build_and_the_launcher_build(self):
+        v = self.seen["versions"]
+        self.assertEqual(v["app"], "app 35-0b0a070 \u00b7 launcher abc123")
+        self.assertEqual(v["web"], "launcher abc123")  # a browser has no app build
