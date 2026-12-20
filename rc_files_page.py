@@ -9,6 +9,7 @@ FILES_PAGE = shared("""<!doctype html>
 <meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="dark light">
 <title>rc-share</title>
+<script id=theme>__THEMEJS__</script>
 <style>
 __THEME__
 __BASE__

@@ -2,6 +2,11 @@
 
 Human-facing chronological record; newest first. One entry per change — what and why.
 
+- 2026-12-20: Light/dark slider in the launcher's settings panel (Light, Auto, Dark). Why: the
+  pages followed only the phone's setting, so there was no way to run the launcher dark on a
+  light phone or the reverse. The choice is saved in the browser's localStorage and applied from
+  `<head>` on both the launcher and the files page, so a forced theme never flashes the other
+  one. Auto (the default, no saved value) still follows the OS. Logic is in `rc_theme.js`.
 - 2026-12-17: Android uploads keep going when you leave the app. Why: the files page sent files
   from inside the WebView, so switching apps or locking the screen stalled them, and the share
   sheet ran on a thread in a dialog Android could kill. A new foreground service (`UploadService`,
