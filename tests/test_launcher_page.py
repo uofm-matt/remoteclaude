@@ -35,7 +35,9 @@ class LauncherPageTest(unittest.TestCase):
         out = fill(rc_page.PAGE, FILLED).decode()
         with tempfile.TemporaryDirectory() as d:
             script = Path(d, "page.js")
-            script.write_text(re.search(r"<script>(.*)</script>", out, re.S).group(1))
+            head = re.search(r"<script id=theme>(.*?)</script>", out, re.S).group(1)
+            main = re.search(r"<script>(.*)</script>", out, re.S).group(1)
+            script.write_text(head.split("\ntry{applyTheme")[0] + "\n" + main)
             run = subprocess.run(
                 [node, DRIVER, script], capture_output=True, text=True, timeout=60
             )

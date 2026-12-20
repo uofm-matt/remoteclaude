@@ -9,6 +9,7 @@ PAGE = shared("""<!doctype html>
 <meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="dark light">
 <title>RC Launcher</title>
+<script id=theme>__THEMEJS__</script>
 <style>
 __THEME__
 __BASE__
@@ -88,7 +89,9 @@ background:var(--blue);color:#fff;padding:12px 18px;border-radius:10px;opacity:0
 transition:opacity .2s;pointer-events:none;font-size:14px;max-width:84vw;
 text-align:center}
 #toast.show{opacity:1}
-@media (prefers-color-scheme:light){.auth.bad{color:#dc2626}.x:active{background:#f6dede;color:#dc2626}}
+@media (prefers-color-scheme:light){:root:not([data-theme]) .auth.bad{color:#dc2626}:root:not([data-theme]) .x:active{background:#f6dede;color:#dc2626}}
+:root[data-theme=light] .auth.bad{color:#dc2626}:root[data-theme=light] .x:active{background:#f6dede;color:#dc2626}
+.setpanel .themerow{justify-content:space-between}.setpanel input[type=range]{width:96px;height:auto}
 </style></head>
 <body>
 <header>
@@ -96,6 +99,7 @@ text-align:center}
 <div id=settingsPanel class=setpanel style=display:none>
 <label><input type=checkbox id=tgFork> Fork the conversation on resume (branch, not continue)</label>
 <label><input type=checkbox id=tgWorktree> Isolate each session in its own git worktree</label>
+<label class=themerow>Theme <span><input type=range id=theme min=0 max=2 step=1 value=1> <span id=themeName>auto</span></span></label>
 <div class=ver id=ver></div>
 </div>
 <div id=authbar class=authbar></div>
@@ -287,6 +291,9 @@ async function setToggle(name,on){
     if(j.status!=='set'){toast('\\u2717 '+(j.reason||j.status||'failed'));syncSettings();return;}
     SETTINGS[name]=on;toast('\\u2713 '+name+' '+(on?'on':'off'));
   }catch(e){toast('failed');syncSettings();}}
+const showTheme=()=>{$('#themeName').textContent=themeAt(+$('#theme').value);};
+$('#theme').value=posOf(loadTheme(localStorage));showTheme();
+$('#theme').oninput=e=>{const m=themeAt(+e.target.value);applyTheme(document.documentElement,m);saveTheme(localStorage,m);showTheme();};
 $('#tgFork').onchange=e=>setToggle('fork',e.target.checked);
 $('#tgWorktree').onchange=e=>setToggle('worktree',e.target.checked);
 syncSettings();
