@@ -14,6 +14,7 @@ from types import MappingProxyType
 
 _UPLOAD = (Path(__file__).parent / "rc_upload.js").read_text(encoding="utf-8")
 _DOWNLOAD = (Path(__file__).parent / "rc_download.js").read_text(encoding="utf-8")
+_THEME_JS = (Path(__file__).parent / "rc_theme.js").read_text(encoding="utf-8")
 
 # shared by both pages (filled into __PTR__ below) — the pull-to-refresh overlay
 _PTR = """(function(){var y0=0,a=false,dy=0,T=64,se=document.scrollingElement||document.documentElement;
@@ -31,8 +32,27 @@ if(dy>T){b.style.height='46px';b.textContent='\\u21bb refreshing\\u2026';locatio
 # shared color tokens + light-mode overrides, spliced into both pages (filled into __THEME__) so
 # the palette can't drift between the launcher and the files page. FILES_PAGE also gets --panel
 # and --red (unused there, harmless) rather than maintaining a second, divergent token list.
-_THEME = """:root{--bg:#0b0f14;--panel:#121821;--row:#161d28;--row2:#1b2330;--fg:#d7e0ea;--mut:#7c8a9c;--accent:#22c55e;--blue:#2563eb;--name:#a9c4f0;--red:#7f1d1d;--bd:#243040}
-@media (prefers-color-scheme:light){:root{--bg:#eef1f5;--panel:#fff;--row:#fff;--row2:#e6eaf0;--fg:#16202e;--mut:#5b6b7c;--accent:#16a34a;--name:#2b4c85;--red:#dc2626;--bd:#d7dee7}}"""
+_LIGHT = (
+    "--bg:#eef1f5;--panel:#fff;--row:#fff;--row2:#e6eaf0;--fg:#16202e;--mut:#5b6b7c;"
+    "--accent:#16a34a;--name:#2b4c85;--red:#dc2626;--bd:#d7dee7"
+)
+# Dark is the default. The OS light setting applies only while <html> has no data-theme (the
+# slider's "auto"); a forced light or dark wins over it, and sets color-scheme so form
+# controls and scrollbars match.
+_THEME = (
+    ":root{--bg:#0b0f14;--panel:#121821;--row:#161d28;--row2:#1b2330;--fg:#d7e0ea;"
+    "--mut:#7c8a9c;--accent:#22c55e;--blue:#2563eb;--name:#a9c4f0;--red:#7f1d1d;"
+    "--bd:#243040}\n"
+    f":root[data-theme=light]{{color-scheme:light;{_LIGHT}}}\n"
+    ":root[data-theme=dark]{color-scheme:dark}\n"
+    f"@media (prefers-color-scheme:light){{:root:not([data-theme]){{{_LIGHT}}}}}"
+)
+
+# in <head> of both pages, so a forced theme is on <html> before the first paint
+_THEME_INIT = (
+    _THEME_JS
+    + "\ntry{applyTheme(document.documentElement,loadTheme(localStorage));}catch(e){}"
+)
 
 # base rules byte-identical in both pages (filled into __BASE__) — only these three;
 # header/h1/.nm deliberately diverge between the pages and stay per-page.
@@ -45,6 +65,7 @@ ul{list-style:none;margin:0;padding:6px 10px 48px}"""
 _CHUNKS = MappingProxyType(
     {
         "__THEME__": _THEME,
+        "__THEMEJS__": _THEME_INIT,
         "__BASE__": _BASE,
         "__PTR__": _PTR,
         "__UPLOAD__": _UPLOAD,

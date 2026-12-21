@@ -9,6 +9,7 @@ PAGE = shared("""<!doctype html>
 <meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="dark light">
 <title>RC Launcher</title>
+<script id=theme>__THEMEJS__</script>
 <style>
 __THEME__
 __BASE__
@@ -26,6 +27,7 @@ font-weight:600;text-transform:uppercase}
 .authbar{display:none;margin:0 0 10px;padding:9px 12px;border-radius:9px;
 background:var(--red);color:#fff;font-size:12px;line-height:1.35}
 .authbar.show{display:block}
+.ver{margin-top:8px;font:11px ui-monospace,monospace;color:var(--mut)}
 .setpanel{margin:0 0 10px;padding:10px 12px;border-radius:9px;background:var(--panel);
 border:1px solid var(--bd);font-size:12px;line-height:1.5}
 .setpanel label{display:flex;align-items:center;gap:9px;color:var(--fg);cursor:pointer}
@@ -87,7 +89,9 @@ background:var(--blue);color:#fff;padding:12px 18px;border-radius:10px;opacity:0
 transition:opacity .2s;pointer-events:none;font-size:14px;max-width:84vw;
 text-align:center}
 #toast.show{opacity:1}
-@media (prefers-color-scheme:light){.auth.bad{color:#dc2626}.x:active{background:#f6dede;color:#dc2626}}
+@media (prefers-color-scheme:light){:root:not([data-theme]) .auth.bad{color:#dc2626}:root:not([data-theme]) .x:active{background:#f6dede;color:#dc2626}}
+:root[data-theme=light] .auth.bad{color:#dc2626}:root[data-theme=light] .x:active{background:#f6dede;color:#dc2626}
+.setpanel .themerow{justify-content:space-between}.setpanel input[type=range]{width:96px;height:auto}
 </style></head>
 <body>
 <header>
@@ -95,6 +99,8 @@ text-align:center}
 <div id=settingsPanel class=setpanel style=display:none>
 <label><input type=checkbox id=tgFork> Fork the conversation on resume (branch, not continue)</label>
 <label><input type=checkbox id=tgWorktree> Isolate each session in its own git worktree</label>
+<label class=themerow>Theme <span><input type=range id=theme min=0 max=2 step=1 value=1> <span id=themeName>auto</span></span></label>
+<div class=ver id=ver></div>
 </div>
 <div id=authbar class=authbar></div>
 <div class=qrow><input id=q placeholder="filter projects&hellip;" autocomplete=off
@@ -150,7 +156,7 @@ function row(n){
   // synthetic click that lands on the re-rendered row doesn't also launch the project.
   let t;const s0=()=>{t=setTimeout(()=>togglePin(n),550);},c0=()=>clearTimeout(t);
   li.addEventListener('touchstart',s0,{passive:true});li.addEventListener('touchend',c0);
-  li.addEventListener('touchmove',c0,{passive:true});
+  li.addEventListener('touchmove',c0,{passive:true});li.addEventListener('touchcancel',c0);
   li.addEventListener('mousedown',s0);li.addEventListener('mouseup',c0);li.addEventListener('mouseleave',c0);
   li.addEventListener('contextmenu',e=>e.preventDefault());
   return li;
@@ -271,14 +277,23 @@ async function poll(){
 }
 function syncSettings(){$('#tgFork').checked=!!SETTINGS.fork;$('#tgWorktree').checked=!!SETTINGS.worktree;
   $('#tgFork').disabled=!!SETTINGS.worktree;}  // worktree launches fresh, so fork can't apply
+// Which builds are talking: the Android app names its own in the user agent (a build from
+// before 2026-12-16 says "1"), and /version is the launcher's source stamp.
+const APPVER=(navigator.userAgent.match(/rc-launcher-app\\/([\\w.-]+)/)||[])[1];
+async function showVersions(){
+  let v='?';try{v=(await (await fetch('/version')).json()).version;}catch(e){}
+  $('#ver').textContent=(APPVER?'app '+APPVER+' \\u00b7 ':'')+'launcher '+v;}
 $('#settingslink').onclick=e=>{e.preventDefault();
-  const p=$('#settingsPanel');p.style.display=p.style.display==='none'?'block':'none';};
+  const p=$('#settingsPanel');p.style.display=p.style.display==='none'?'block':'none';showVersions();};
 async function setToggle(name,on){
   LASTPOLL='';
   try{const r=await fetch('/settings?name='+name+'&on='+(on?1:0));const j=await r.json();
     if(j.status!=='set'){toast('\\u2717 '+(j.reason||j.status||'failed'));syncSettings();return;}
     SETTINGS[name]=on;toast('\\u2713 '+name+' '+(on?'on':'off'));
   }catch(e){toast('failed');syncSettings();}}
+const showTheme=()=>{$('#themeName').textContent=themeAt(+$('#theme').value);};
+$('#theme').value=posOf(loadTheme(localStorage));showTheme();
+$('#theme').oninput=e=>{const m=themeAt(+e.target.value);applyTheme(document.documentElement,m);saveTheme(localStorage,m);showTheme();};
 $('#tgFork').onchange=e=>setToggle('fork',e.target.checked);
 $('#tgWorktree').onchange=e=>setToggle('worktree',e.target.checked);
 syncSettings();
