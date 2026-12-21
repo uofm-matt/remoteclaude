@@ -122,6 +122,27 @@ const report = (name, v) => console.log(JSON.stringify({ name, ...v }));
     await run;
     report('overlap', { during, late, pulled, after: p.view() });
   }
+  {  // the app's background service reports through rcNativeUpload; the page only shows it
+    const p = page();
+    p.ctx.rcNativeUpload({ total: 2, done: 0, failed: 0, current: 'a.bin', percent: 40, active: true });
+    const running = p.view().status;
+    p.ctx.rcNativeUpload({ total: 2, done: 1, failed: 0, current: 'b.bin', percent: 5, active: true });
+    const second = p.view().status;
+    p.ctx.rcNativeUpload({ total: 2, done: 2, failed: 0, current: '', percent: 0, active: false });
+    const finished = p.view().status;
+    await tick(900);
+    const reloaded = p.view().reloads;
+    p.ctx.rcNativeUpload({ total: 2, done: 2, failed: 0, current: '', percent: 0, active: false });
+    await tick(900);  // an idle repeat of the same report must not reload again
+    const failedOnly = page();
+    failedOnly.ctx.rcNativeUpload({ total: 1, done: 0, failed: 1, current: 'x', percent: 0, active: true });
+    failedOnly.ctx.rcNativeUpload({ total: 1, done: 0, failed: 1, current: '', percent: 0, active: false });
+    await tick(900);
+    const idle = page();
+    idle.ctx.rcNativeUpload({ total: 0, done: 0, failed: 0, current: '', percent: 0, active: false });
+    report('native_upload', { running, second, finished, reloaded, again: p.view().reloads,
+      failed_only_reloads: failedOnly.view().reloads, idle_status: idle.view().status });
+  }
   {  // a pull confirmed mid-batch does reload: the page's escape from a hung upload
     const p = page({ confirm: true });
     p.pick([file('a.bin', 1000)]);

@@ -552,13 +552,4 @@ before you schedule from a stale entry: check the claim still holds, then act.
 Findings and repro scripts: `.claude/bughunt-2026-12-16/` (local, not tracked). Delete a line when its fix lands.
 
 - sessions-4 (medium, confirmed): A symlinked project dir is listed and launchable, but the desk scan, the trust key and the resume check all use the unresolved path (`rc_config.py:274`)
-- frontend-6 (low, plausible): In the Android app, the long-press that pins a project also opens the token dialog (`rc_page.py:151`)
-- android-1 (high, plausible; page stopgap landed 2026-12-16, app guard is batch 7): File tap kills the app: download() throws on a blob: URL, which is what the page hands a wrapper built before the UA tag (`android/app/src/main/java/com/matt/rclauncher/MainActivity.kt:202`)
-- android-2 (medium, plausible): A recreated UploadActivity (or a second share of the same file) starts another upload thread on the same .rcpart, and the server finalizes a file with a zero gap (`android/app/src/main/java/com/matt/rclauncher/UploadActivity.kt:66`)
-- android-3 (medium, plausible): Back does not cancel a share upload, and the orphaned worker then dies on an unguarded provider query and takes the process with it (`android/app/src/main/java/com/matt/rclauncher/UploadActivity.kt:198`)
-- android-4 (low, confirmed): sideload.sh reports done and relaunches the old app when the install fails, and builds cannot be told apart (`android/sideload.sh:48`)
-- android-5 (low, plausible): Share upload of an unknown-size file reports success on a 200 that says done:false (`android/app/src/main/java/com/matt/rclauncher/UploadActivity.kt:157`)
-- android-6 (low, plausible): In-app downloads are saved under the wrong name when the server's Content-Type and Android's extension map disagree (.tar.gz becomes .tar, .gz becomes .bin) (`android/app/src/main/java/com/matt/rclauncher/MainActivity.kt:208`)
-- android-7 (low, plausible): Any app can make UploadActivity overwrite files in the share, including in subfolders, with no confirmation (`android/app/src/main/AndroidManifest.xml:27`)
-- android-8 (low, plausible): Any main-frame HTTP error is shown as "Can't reach Remote Control", and the resume reload then re-renders that error page instead of retrying (`android/app/src/main/java/com/matt/rclauncher/MainActivity.kt:104`)
 - ops-6 (medium, confirmed; the shim reading exit 2 as fresh was fixed 2026-12-16, the session-name half rides architect steps 7 and 8): Desk guard fails open: wrong session name for grouped, added-root and wrong-case paths, and the shim reads python's own exit 2 as the 'fresh' choice (`rc_guard.py:99`)
