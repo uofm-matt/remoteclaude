@@ -2,6 +2,37 @@
 
 Human-facing chronological record; newest first. One entry per change — what and why.
 
+- 2026-12-20: tests/test_install.py drops inherited `RC_*` variables from the environment it hands install.sh. Why: run from a session the launcher started (which exports `RC_CLAUDE_BIN`, `RC_SNAPSHOT` and the rest), install.sh kept those values and the rerun test failed; CI has none of them, so it only broke local runs.
+- 2026-12-20: Light/dark slider in the launcher's settings panel (Light, Auto, Dark). Why: the
+  pages followed only the phone's setting, so there was no way to run the launcher dark on a
+  light phone or the reverse. The choice is saved in the browser's localStorage and applied from
+  `<head>` on both the launcher and the files page, so a forced theme never flashes the other
+  one. Auto (the default, no saved value) still follows the OS. Logic is in `rc_theme.js`.
+- 2026-12-17: Android uploads keep going when you leave the app. Why: the files page sent files
+  from inside the WebView, so switching apps or locking the screen stalled them, and the share
+  sheet ran on a thread in a dialog Android could kill. A new foreground service (`UploadService`,
+  with `UploadQueue` and `UploadWorker`) now sends both: the files-page picker and the share
+  sheet hand it the files, it resumes with the same offset/id logic as before, and a progress
+  notification (with Cancel) stays up. The page shows the service's progress through
+  `rcNativeUpload` and reloads the listing when a batch that stored something finishes. Browsers
+  are unchanged. Needs the notification permission on Android 13+ (asked once; a refusal only
+  hides the notification). Not yet checked on a device.
+- 2026-12-16: The Android app has a visible version. Why: two builds could not be told apart on
+  the phone. versionName is now `<build>-<commit>` (the CI run number, then the short SHA). It
+  shows in the launcher page's settings panel next to the launcher's own build stamp (the app
+  sends it in its user agent), on the app's "can't reach" screen, and in Android's App info.
+- 2026-12-16: Android app fixes (bug hunt android-1 to android-8, frontend-6). Why: a blob: link
+  reached DownloadManager and killed the app (non-http links are now refused with a toast, and
+  enqueue is guarded); downloads were saved under a name guessed from the Content-Type, so
+  .tar.gz became .tar (the URL's last segment is used); any HTTP error drew "Can't reach Remote
+  Control" and a resume redrew it (only 401 and 403 do, and a resume reloads the launcher URL);
+  a long-press that pinned a project also opened the token dialog (it opens from the error
+  screen only, and the page cancels the press on touchcancel); a resume reloaded the files page
+  mid-upload (it asks `rcBusy()` first). Share uploads: one writer per file per process, Back
+  cancels, the worker has a top-level catch and guarded provider queries, an unknown-size
+  upload needs `"done":true`, and the stored name is the base name only. sideload.sh fails when
+  the install fails and prints the installed build; CI stamps versionCode with the run number
+  and versionName with the commit, shown in the token dialog. Device checks still to do.
 - 2026-12-16: Requests that raised out of a handler now get an answer (rest of bug hunt http-5 and
   sessions-5). Why: an absolute-form target such as `http://[` made urlsplit raise before the
   token check, and a non-ASCII digit in Content-Length or X-Rc-Offset passed `isdigit()` and then

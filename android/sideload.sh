@@ -44,14 +44,20 @@ install_apk() {
   # Stable signing means this updates in place and keeps the home-screen icon + data.
   # Only a signing-key change (e.g. the first switch to the stable key) forces a
   # uninstall+reinstall, after which the icon needs re-adding once.
-  local out
-  out="$(adb install -r -d "$apk" 2>&1)" || true
+  local out rc=0
+  out="$(adb install -r -d "$apk" 2>&1)" || rc=$?
   echo "$out" | tail -1
   if echo "$out" | grep -qi 'INSTALL_FAILED_UPDATE_INCOMPATIBLE\|signatures do not match\|INSTALL_FAILED_VERSION'; then
     echo ">> signing/version changed — uninstall + reinstall (re-add the home icon once)"
     adb uninstall "$PKG" >/dev/null 2>&1 || true
-    adb install "$apk"
+    rc=0; adb install "$apk" || rc=$?
   fi
+  # a failed install leaves the old build on the phone: say so and do not start it as if new
+  if [ "$rc" != 0 ] || echo "$out" | grep -q '^Failure'; then
+    echo "!! install failed — the phone still has the previous build"; return 1
+  fi
+  # CI stamps versionName with the commit, so this line says which build is now installed
+  echo ">> installed $(adb shell dumpsys package "$PKG" 2>/dev/null | grep -m1 versionName | tr -d ' \r' || true)"
   [ "$launch" = 1 ] && adb shell am start -n "$ACT" >/dev/null 2>&1 || true
 }
 

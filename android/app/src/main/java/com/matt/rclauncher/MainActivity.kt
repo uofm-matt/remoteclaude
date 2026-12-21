@@ -11,6 +11,7 @@ import android.content.IntentFilter
 import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.Icon
 import android.net.Uri
@@ -18,6 +19,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.text.InputType
+import android.util.Log
 import android.view.View
 import android.webkit.CookieManager
 import android.webkit.URLUtil
@@ -47,6 +49,9 @@ class MainActivity : Activity() {
     private var fileCallback: ValueCallback<Array<Uri>>? = null  // pending <input type=file>
     private var resumedBefore = false
     private var skipNextReload = false
+    private var errorShown = false  // our own "can't reach" page is what the WebView shows
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var lastUploadJson = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -71,7 +76,9 @@ class MainActivity : Activity() {
             settings.domStorageEnabled = true
             // The files page keys on this tag: in the app the native DownloadManager saves
             // a tapped file and we report completion back into the page (see onDownloadDone).
-            settings.userAgentString = settings.userAgentString + " rc-launcher-app/1"
+            // The token after the slash is this build's version, which the page shows.
+            settings.userAgentString =
+                settings.userAgentString + " rc-launcher-app/${BuildConfig.VERSION_NAME}"
             // Route the page's <input type=file> (the /files upload button) to a
             // system file picker; without this the input does nothing in a WebView.
             webChromeClient = object : WebChromeClient() {
@@ -93,21 +100,27 @@ class MainActivity : Activity() {
             }
             webViewClient = object : WebViewClient() {
                 // Replace the stock net::ERR page with our own themed "can't reach" screen
-                // (with a Retry) for any main-frame connection or HTTP error.
+                // (with a Retry) for a main-frame connection error.
                 override fun onReceivedError(v: WebView, req: WebResourceRequest, e: WebResourceError) {
                     if (req.isForMainFrame) showConnError(v)
                 }
 
+                // Only a refused token gets that screen: a 404 for a file that was just
+                // deleted, or a 500, is the server answering, and its own page says so.
                 override fun onReceivedHttpError(
                     v: WebView, req: WebResourceRequest, r: WebResourceResponse,
                 ) {
-                    if (req.isForMainFrame) showConnError(v)
+                    if (req.isForMainFrame && DownloadLogic.needsToken(r.statusCode)) showConnError(v)
+                }
+
+                override fun onPageStarted(v: WebView, url: String, favicon: Bitmap?) {
+                    if (DownloadLogic.isHttp(url)) errorShown = false  // a real page again
                 }
             }
+            // The token prompt opens from a long-press on the error screen only. On the
+            // launcher page a long-press pins a project, and the prompt used to open too.
             setOnLongClickListener {
-                if (hitTestResult.type == WebView.HitTestResult.UNKNOWN_TYPE) {
-                    promptForToken(); true
-                } else false
+                if (errorShown) { promptForToken(); true } else false
             }
             setDownloadListener { url, _, disposition, mime, _ -> download(url, disposition, mime) }
         }
@@ -128,7 +141,31 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
+    // Tell the page how the service's batch is going, twice a second while it is on screen.
+    // The service keeps working when this stops; the page just picks the state up again.
+    private val pushUploads = object : Runnable {
+        override fun run() {
+            val json = UploadService.queue.json()
+            if (json != lastUploadJson) {
+                lastUploadJson = json
+                web.evaluateJavascript("window.rcNativeUpload&&rcNativeUpload($json)", null)
+            }
+            handler.postDelayed(this, 500)
+        }
+    }
+
+    // The progress notification needs this on Android 13+. Asked once; a refusal only hides
+    // the notification, the upload still runs.
+    private fun askForNotifications() {
+        if (Build.VERSION.SDK_INT < 33 || prefs.getBoolean("askedNotify", false)) return
+        if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED) return
+        prefs.edit().putBoolean("askedNotify", true).apply()
+        requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 43)
+    }
+
     override fun onPause() {
+        handler.removeCallbacks(pushUploads)
         super.onPause()
         CookieManager.getInstance().flush()  // persist rc_token before the app can be killed
     }
@@ -136,12 +173,27 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         offerPin()  // fires when foreground (after unlock), so the confirm actually shows
+        askForNotifications()
+        lastUploadJson = ""
+        handler.post(pushUploads)
         // Reload on return so the launcher view is never stale. Skip the first resume
         // (onCreate just loaded) and the resume right after the file picker (reloading
         // there cancels the upload the picked file kicked off).
-        if (resumedBefore && !skipNextReload) web.reload()
+        if (resumedBefore && !skipNextReload) refresh()
         resumedBefore = true
         skipNextReload = false
+    }
+
+    private fun refresh() {
+        // reload() on our error page only draws it again, so go back to the launcher URL
+        if (errorShown) {
+            prefs.getString("url", null)?.let { web.loadUrl(it) }
+            return
+        }
+        // the files page reports a batch in flight; a reload would drop it and its queue
+        web.evaluateJavascript("!!(window.rcBusy&&window.rcBusy())") { busy ->
+            if (busy != "true") web.reload()
+        }
     }
 
     @Deprecated("stable and dependency-free; predictive back needs androidx.activity")
@@ -153,9 +205,16 @@ class MainActivity : Activity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == 42) {
-            fileCallback?.onReceiveValue(
-                WebChromeClient.FileChooserParams.parseResult(resultCode, data))
+            // The picked files go to UploadService, not to the page: a page upload stops when
+            // the user leaves the app, a service upload does not. The page is told it got
+            // nothing, and shows the service's progress through rcNativeUpload instead.
+            val picked = WebChromeClient.FileChooserParams.parseResult(resultCode, data)
+            fileCallback?.onReceiveValue(null)
             fileCallback = null
+            if (!picked.isNullOrEmpty()) {
+                UploadService.enqueue(this, picked.toList(), folderFromPageUrl(web.url))
+                Toast.makeText(this, "Uploading in the background", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -182,7 +241,7 @@ class MainActivity : Activity() {
         }
         AlertDialog.Builder(this)
             .setTitle("Launcher token")
-            .setMessage("Paste the token (cat ~/.config/rc-launcher/token on the Mac), or the full launcher URL if the host isn't $host. Long-press anywhere to re-enter it later.")
+            .setMessage("Paste the token (cat ~/.config/rc-launcher/token on the Mac), or the full launcher URL if the host isn't $host. If it stops working, long-press the \"can't reach\" screen to re-enter it.\n\napp ${BuildConfig.VERSION_NAME}")
             .setView(field)
             .setPositiveButton("Connect") { _, _ ->
                 val t = field.text.toString().trim()
@@ -199,18 +258,27 @@ class MainActivity : Activity() {
     }
 
     private fun download(url: String, disposition: String?, mime: String?) {
-        val req = DownloadManager.Request(Uri.parse(url)).apply {
-            CookieManager.getInstance().getCookie(url)?.let { addRequestHeader("Cookie", it) }
-            setMimeType(mime)
-            setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-            setDestinationInExternalPublicDir(
-                Environment.DIRECTORY_DOWNLOADS,
-                URLUtil.guessFileName(url, disposition, mime),
-            )
+        // DownloadManager.Request throws on anything but http(s), and an exception here is
+        // on the main thread: a blob: link from the page used to kill the app.
+        if (!DownloadLogic.isHttp(url)) {
+            Toast.makeText(this, "Can't download this kind of link", Toast.LENGTH_LONG).show()
+            return
         }
-        val name = URLUtil.guessFileName(url, disposition, mime)
-        val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-        pending[dm.enqueue(req)] = name
+        val name = DownloadLogic.nameFromUrl(url) ?: URLUtil.guessFileName(url, disposition, mime)
+        try {
+            val req = DownloadManager.Request(Uri.parse(url)).apply {
+                CookieManager.getInstance().getCookie(url)?.let { addRequestHeader("Cookie", it) }
+                setMimeType(mime)
+                setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
+            }
+            val dm = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            pending[dm.enqueue(req)] = name
+        } catch (e: RuntimeException) {  // a disabled Download Manager, a destination it refuses
+            Log.w("rc-download", "enqueue failed", e)
+            Toast.makeText(this, "Download failed to start", Toast.LENGTH_LONG).show()
+            return
+        }
         Toast.makeText(this, "Downloading…", Toast.LENGTH_SHORT).show()
     }
 
@@ -248,6 +316,7 @@ class MainActivity : Activity() {
     // reappears. Long-press still re-opens the token dialog (see the hint).
     private fun showConnError(v: WebView) {
         val retry = prefs.getString("url", null)
+        errorShown = true
         v.loadDataWithBaseURL(null, errorHtml(retry), "text/html", "UTF-8", null)
     }
 
@@ -270,6 +339,7 @@ li{margin:5px 0}
 <div class=ico>&#128246;&#10060;</div>
 <h1>Can't reach Remote Control</h1>
 <div class=host>$host</div>
+<div class=host>app ${BuildConfig.VERSION_NAME}</div>
 <ul>
 <li>On the same Wi-Fi as the Mac, or Tailscale connected?</li>
 <li>Is the launcher running on the Mac?</li>

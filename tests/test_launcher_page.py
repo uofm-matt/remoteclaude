@@ -35,7 +35,9 @@ class LauncherPageTest(unittest.TestCase):
         out = fill(rc_page.PAGE, FILLED).decode()
         with tempfile.TemporaryDirectory() as d:
             script = Path(d, "page.js")
-            script.write_text(re.search(r"<script>(.*)</script>", out, re.S).group(1))
+            head = re.search(r"<script id=theme>(.*?)</script>", out, re.S).group(1)
+            main = re.search(r"<script>(.*)</script>", out, re.S).group(1)
+            script.write_text(head.split("\ntry{applyTheme")[0] + "\n" + main)
             run = subprocess.run(
                 [node, DRIVER, script], capture_output=True, text=True, timeout=60
             )
@@ -70,3 +72,8 @@ class LauncherPageTest(unittest.TestCase):
 
     def test_a_second_finger_still_down_holds_the_rows_still(self):
         self.assertEqual(self.seen["poll_two_fingers"]["during"], 0)
+
+    def test_settings_names_the_app_build_and_the_launcher_build(self):
+        v = self.seen["versions"]
+        self.assertEqual(v["app"], "app 35-0b0a070 \u00b7 launcher abc123")
+        self.assertEqual(v["web"], "launcher abc123")  # a browser has no app build

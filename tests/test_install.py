@@ -44,7 +44,9 @@ class InstallTest(unittest.TestCase):
         path.chmod(path.stat().st_mode | stat.S_IXUSR)
 
     def _run(self, script: str, **extra: str) -> subprocess.CompletedProcess:
-        env = {**os.environ, **self.env, **extra}
+        # a session the launcher started carries RC_* settings that install.sh would keep
+        inherited = {k: v for k, v in os.environ.items() if not k.startswith("RC_")}
+        env = {**inherited, **self.env, **extra}
         for key in ("RC_PROJECT_GROUPS", "RC_RESUME", "RC_SPAWN", "RC_NOTIFY_URL"):
             if key not in extra:
                 env.pop(key, None)

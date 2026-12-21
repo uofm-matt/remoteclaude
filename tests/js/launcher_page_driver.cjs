@@ -4,7 +4,7 @@ const fs = require('fs');
 const vm = require('vm');
 const src = fs.readFileSync(process.argv[2], 'utf8');
 
-function page({ fetchReply }) {
+function page({ fetchReply, ua }) {
   const els = {};
   const shown = [];  // every toast, in order
   const rows = [];   // one entry per render() (it writes the #count line each time)
@@ -16,6 +16,7 @@ function page({ fetchReply }) {
       querySelector: () => makeEl('child'), querySelectorAll: () => [],
       appendChild(c) { this.children.push(c); },
       set textContent(v) { if (key === '#toast') shown.push(v); if (key === '#count') rows.push(v); this._t = v; },
+      click() { return this.onclick({ preventDefault() {} }); },
       get textContent() { return this._t || ''; },
       set innerHTML(v) { if (key !== 'li') this.children = []; this._h = v; },
       get innerHTML() { return this._h || ''; },
@@ -30,7 +31,7 @@ function page({ fetchReply }) {
     prompt: () => '', location: { search: '', reload() {} },
     history: { replaceState() {} },
     localStorage: { getItem: () => null, setItem() {} },
-    navigator: { userAgent: 'test' },
+    navigator: { userAgent: ua || 'test' },
     addEventListener(t, f) { (handlers[t] = handlers[t] || []).push(f); },
     fetch: fetchReply,
     document: {
@@ -105,5 +106,15 @@ const routed = (bodies) => async (url) => ({ json: async () => bodies[url.split(
     p.handlers.touchend.forEach((f) => f({ touches: [{ clientY: 0 }] }));
     await p.run('poll()');
     out('poll_two_fingers', { during: p.rows.length - before });
+  }
+  {  // settings shows which app build and which launcher build are in use
+    const reply = routed({ '/version': { version: 'abc123' } });
+    const app = page({ fetchReply: reply, ua: 'Mozilla/5.0 (Linux; wv) Chrome/130 rc-launcher-app/35-0b0a070' });
+    await app.run("document.querySelector('#settingslink').click()");
+    const web = page({ fetchReply: reply });
+    await web.run("document.querySelector('#settingslink').click()");
+    await new Promise((r) => setTimeout(r, 20));  // the click does not await its fetch
+    const text = (p) => p.run("document.querySelector('#ver').textContent");
+    out('versions', { app: text(app), web: text(web) });
   }
 })();
