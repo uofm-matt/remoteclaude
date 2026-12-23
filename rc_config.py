@@ -134,7 +134,7 @@ GROUPS = frozenset(
 
 def _forbidden_root(path: str) -> bool:
     """A realpath'd root too broad or too central to add: /, $HOME or any ancestor of it,
-    the config dir, or anything overlapping PARENT. A root must be a specific projects dir,
+    the config dir, or anything overlapping PARENT or SHARE. A root must be a specific projects dir,
     not a whole tree. (The token already grants code execution, so this is footgun-guarding,
     not a security boundary — but adding / would fork a git per top-level dir every poll.)"""
     home = os.path.realpath(os.path.expanduser("~"))
@@ -144,11 +144,31 @@ def _forbidden_root(path: str) -> bool:
         return True
     if path == os.path.realpath(str(ROOTS_FILE.parent)):
         return True
-    parent = os.path.realpath(PARENT)  # realpath so a symlinked PARENT still overlaps
-    return (
-        path == parent
-        or path.startswith(parent + os.sep)
-        or parent.startswith(path + os.sep)
+    # The share overlaps too: a token holder can write there, and a root inside it would
+    # list uploaded dirs as projects.
+    return any(_overlaps(path, base) for base in (PARENT, SHARE))
+
+
+def _lineage(path: str) -> list[str]:
+    """path and each of its ancestors, nearest first."""
+    out = [path]
+    while (up := os.path.dirname(out[-1])) != out[-1]:
+        out.append(up)
+    return out
+
+
+def _overlaps(a: str, b: str) -> bool:
+    """True if a is b, inside b, or contains b. Compares file identity, not strings, so a
+    differently cased path on a case-insensitive volume and a symlinked base still match."""
+
+    def same(x: str, y: str) -> bool:
+        try:
+            return os.path.samefile(x, y)
+        except OSError:  # one of them does not exist
+            return False
+
+    return any(same(x, b) for x in _lineage(a)) or any(
+        same(a, y) for y in _lineage(os.path.realpath(b))
     )
 
 

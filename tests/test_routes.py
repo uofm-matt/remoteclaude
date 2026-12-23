@@ -280,6 +280,30 @@ class RouteTest(ServerCase):
             "badpath",
         )
 
+    def test_addroot_refuses_anything_overlapping_the_share(self):
+        # a root inside the share would list its children as launchable projects, so a
+        # token holder could upload a .git/config there and have the next status poll run it
+        inside = os.path.join(rc_config.SHARE, "copied-repo")
+        os.makedirs(inside)
+        for path in (rc_config.SHARE, inside, os.path.dirname(rc_config.SHARE)):
+            with self.subTest(path=path):
+                got = json.loads(self.req("GET", f"/addroot?path={path}")[2])
+                self.assertEqual(got["status"], "badpath")
+        self.assertEqual(rc_config.extra_roots(), {})
+
+    def test_addroot_refuses_a_recased_share_path(self):
+        os.makedirs(os.path.join(rc_config.SHARE, "copied-repo"))
+        recased = os.path.join(
+            os.path.dirname(rc_config.SHARE),
+            os.path.basename(rc_config.SHARE).swapcase(),
+        )
+        if not os.path.exists(recased):
+            self.skipTest("case-sensitive filesystem")
+        for path in (recased, os.path.join(recased, "copied-repo")):
+            with self.subTest(path=path):
+                got = json.loads(self.req("GET", f"/addroot?path={path}")[2])
+                self.assertEqual(got["status"], "badpath")
+
     def test_version_route_is_unauthenticated_and_returns_the_stamp(self):
         # the watchdog liveness probe hits this with no token; moving it below _authed would
         # 403 and break the probe, so pin that a token-less GET gets 200 + the build stamp
