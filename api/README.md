@@ -1,0 +1,147 @@
+# The launcher's API
+
+Two OpenAPI 3.0.3 documents:
+
+- `current.yaml` is what the launcher answers today. It is frozen, and a test suite holds the
+  running server to it.
+- `v1.yaml` is the draft for a native app, under `/api/v1`. No server answers it yet.
+
+## Testing a server against `current.yaml`
+
+```
+uv run --no-project --python 3.14 --with openapi-spec-validator python -m unittest tests.contract.test_current
+```
+
+It takes about 10 seconds. `tests/contract/world.py` starts the server in a sealed world: its
+own HOME, token, projects, share and tmux socket, and a stand-in `claude`. Real sessions are
+out of reach. It runs on macOS and Linux, and needs `tmux` and `git`.
+
+To test another server, such as a Go one, name its command:
+
+```
+RC_CONTRACT_CMD="/path/to/server --flag" uv run ...
+```
+
+That server has to read the `RC_*` variables `world.py` sets, serve in the foreground, and
+drive the same `tmux` and `claude`. Everything else about it is free.
+
+Each answer is checked against the document: status, type, required headers and body. Every
+answer the document lists must also have been seen, so neither can drift from the other. The
+rules no schema can say are written out in `test_current.py`. What a new server may do
+differently is listed at the top of `current.yaml`.
+
+## v1: the decisions
+
+**One read, plain verbs.** `getStatus` returns everything the launcher screen shows. Launch,
+stop and create are POSTs that say `{changed, project}`, so each is safe to repeat and one app
+function updates the row. Today they are GETs, which any prefetch can fire.
+
+**The status says it all.** 2xx is "it is as you asked". Every operation gives each other
+status one meaning, and the body is `{"detail": "..."}` for a person. Expected failures are
+400, 401, 403, 404, 409 or 507. A 500 is always a bug, so a test can refuse every one. Today a
+failed launch is a 200.
+
+**One token per device, in `Authorization: Bearer`.** Never a cookie or an address. A web page
+cannot send it, it does not land in logs, and one phone can be revoked alone. A command on the
+computer makes, lists and revokes them, and the server keeps only a hash in a 0600 file it
+reads on each request. No route makes a token, but a session a token starts runs as the user and can run that
+command, so a stolen token can end up minting another. There are no lesser scopes: any token
+starts sessions, which run code. A revoked token stops working at the next request.
+
+**A stop names what it closes.** `kind` is required, so a desk session is only closed by a
+request that says `desk`.
+
+**Uploads only grow.** An upload is its path, size and key, sent every time, so nothing has to
+be remembered across a restart except the partial file. The offset must equal what the server
+holds, and the newest PUT takes over. Two clients can no longer finish a file with a gap, and a
+PUT that the HTTP library resends cannot throw progress away.
+
+**File paths go in the query.** They hold slashes, and OpenAPI has no path parameter that can.
+Generated Go servers answer a 404 to a literal slash, and the two Kotlin libraries encode it
+differently.
+
+**Downloads are always `application/octet-stream`.** Today the type comes from a table on the
+computer, so the same file differs between macOS and a bare Ubuntu. The app picks a viewer from
+the name.
+
+**OpenAPI 3.0.3, not 3.1.** The Kotlin generator calls 3.1 beta, and with 3.1's own form for
+raw bytes it drops the file argument without a warning. v1 uses nothing newer.
+
+Left out, because no screen needs them yet: pairing over HTTP, a device list, error codes,
+ETags, server-sent events, scopes. All but the first two can come later without breaking a
+client. Byte ranges are also left out, so a download that drops starts again. That is wrong for
+multi-gigabyte files on a bad link. Adding Range later means a `Last-Modified` or ETag check,
+which `downloadFile` already carries the first of.
+
+## From today's routes to v1
+
+| Today | v1 |
+|---|---|
+| `GET /status`, and the data in the page | `GET /status` |
+| `GET /launch` | `POST /launch` |
+| `GET /stop`, `GET /stop?desk=1` | `POST /stop` with a `kind` |
+| `GET /create` | `POST /projects`, then `POST /launch` |
+| `GET /addroot` | `POST /roots` |
+| `GET /settings` | `PUT /settings`, both switches at once |
+| `GET /files/<folder>`, a page | `GET /folder` |
+| `GET`, `DELETE /files/<file>` | `GET`, `DELETE /file` |
+| `HEAD`, `PUT /files/<file>` with `X-Rc-*` | `GET`, `PUT /upload` |
+| `GET /version` | stays as it is, for the watchdog |
+
+## Growing v1
+
+A new operation, optional request member, answer member or enum value in an answer is allowed.
+Removing or renaming, a new required member, a tighter limit or a new meaning for a status needs
+v2. Clients must accept unknown members and enum values, so the Kotlin client is generated with
+`enumUnknownDefaultCase=true`. The server refuses unknown request members, so it is updated
+before the app.
+
+## Building it
+
+1. The shared code first has to keep promises v1 makes and today's code does not:
+   - One bad state file must not fail the whole status, and a slow login check must not hold
+     it up.
+   - A file is opened first, its size taken from the open file, exactly that many bytes sent,
+     and the connection closed if it ends short. A file that grows today is sent longer than
+     its Content-Length.
+   - Launches and stops of one project take turns, under one lock in the shared code. Two
+     launches at once today give one `launched` and one "tmux new-session failed". `starting`
+     in the status needs the same record of launches in flight.
+   - Delete in a folder that cannot be written answers 403, not a 500.
+   - Names ending in `.rcpart` are refused in every letter case, and partials do not pile up.
+     A partial for one path is replaced by the next one, and old ones are dropped.
+2. v1 goes in its own module with its own token check, on the same port. Today's routes are not
+   touched. Both sides call the same session and share functions, so the share's boundary stays
+   in one place.
+3. The app moves its uploads and downloads, then the files screen, then the launcher screen. The
+   WebView goes last.
+4. Each old route goes once its known clients have moved and no request for it has come in 30
+   days. The log records only changes and failures, so first add a per-route count. A script
+   that only reads `/status` leaves no trace today.
+
+Generated servers need work at the edges. From memory, not checked here, `oapi-codegen` answers
+bad input as plain text rather than a Problem and does not enforce patterns or lengths unless
+its validator middleware is added. The statements about generators in this file (that Kotlin
+labels OpenAPI 3.1 beta and drops the file argument of a 3.1 binary body, that Go's mux answers
+404 for a literal slash in a path parameter) came from the design round's own runs. Re-run them
+against the versions chosen before relying on them.
+
+## Open decisions
+
+1. Where HTTPS ends, since the computer itself runs no VPN client (RUNBOOK.md says why).
+2. Whether v1 answers only the HTTPS front end. Recommended.
+3. Whether the web pages stay for desktop browsers once the app is native.
+4. Whether scripts move to v1 with tokens of their own. `/launch`, `/stop` and `/status` cannot go
+   before they do.
+5. Whether the app may take its first libraries, OkHttp and kotlinx-serialization. The generated
+   client needs them.
+6. Which models the picker shows. Recommended: every short name the server knows.
+7. Whether `/roots` stays in v1. A token holder can list the folder names, git branch and
+   dirty state of any directory the server can read, and nothing removes a root. Recommended:
+   leave it out and add roots on the computer, as the RUNBOOK does, or limit it to paths
+   under the home directory.
+8. Whether `external` stays a stop kind. Closing one kills a process found by scan, and a
+   reused process id could be killed. Recommended: leave it out of v1.
+9. Whether v1 is served over plain HTTP at all. A token never expires and travels in the clear
+   there. Recommended: HTTPS only, refused by the app otherwise, and an optional `expires_at`
+   on tokens before the first one is issued.

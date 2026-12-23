@@ -1,0 +1,611 @@
+openapi: 3.0.3
+info:
+  title: remoteclaude launcher, the routes in use today
+  version: "0"
+  license:
+    name: MIT
+    url: https://opensource.org/license/mit
+  description: |
+    What the launcher answers now, for the two web pages, the Android app and scripts. It is
+    frozen: it records behavior so that another server can take over unnoticed, and new work
+    goes to `v1.yaml`. `tests/contract` holds a running server to this document and to the
+    rules below.
+
+    Rules for every route:
+    - The token is checked before the path, so without it every path is the same 403. It counts
+      from `?token=` or from the cookie, and a bad one does not spoil a good other.
+    - A flag is on only when its value is exactly `1`. An empty parameter is an absent one.
+    - Paths match exactly, with no redirect. `/` in a project id may be sent as `/` or `%2F`.
+    - Only the methods listed here do anything. HEAD never does, whatever GET does on that path:
+      off `/files` its status is not promised (today any path with a token answers 200, so HEAD
+      cannot probe `/version`), and POST is a 405 or a 501. An unknown path with a token is a
+      404 in HTML, and PUT and DELETE on the routes above are 404, 405 or 501.
+    - Every answer the launcher writes has a Content-Length and `Cache-Control: no-store`. The
+      few the HTTP library writes itself (a 501, a 414, an unreadable request line) may lack
+      the second. Connections are kept alive, uploads included, and a server about to close one
+      says `Connection: close`. An idle one may be dropped after 60 seconds without saying so.
+    - No answer carries a CORS header. SameSite on the cookie is all that keeps other sites from
+      using the GETs that change things.
+    - A launch takes 3 seconds, or 7 when resuming fails first. Other requests are answered
+      meanwhile, and it goes on if the client hangs up. While it runs the project already shows
+      in `running`, and a second launch of it is `already`, even if the first then fails.
+
+    Not promised, so a new server may differ: reason phrases, JSON spacing, the wording of
+    `reason` and of the text and HTML errors, the Server header, limits on sizes, repeated
+    parameters, broken percent escapes, 400 against 414 or 431, and the type of a download
+    beyond those listed at `getFile`. Today's server also answers `Expect: 100-continue` before
+    any check, closes the connection on any Content-Length on a request that needs no body,
+    and reads only the first Cookie header line. A client may not rely on these, and a new
+    server need not copy them.
+
+    Shared with what the launcher starts, so a replacement has to match it, since the page, the
+    guard and the scripts read it. Sessions are tmux sessions named `rc-` and the project id
+    with `/` turned into `+`. Each runs the `claude` binary with `--model <id>` and
+    `--remote-control <host>/<project id>`, in the project's directory, and gets `RC_REMOTE`,
+    `RC_PROJECT`, `RC_SHARE_DIR` and `RC_STATE_DIR` in its environment. `/status` `states` is
+    read from JSON files in `RC_STATE_DIR` shaped `{project, state, ts, cwd}`, which the state
+    hook writes. A session is `desk` or `extrc` by the scan of running processes. Settings and
+    extra roots persist in the files named by `RC_LAUNCHER_SETTINGS_FILE` and
+    `RC_LAUNCHER_ROOTS_FILE`. The test world sets every variable it needs.
+
+    The two pages are part of the contract too. The Android app tags its user agent with
+    `rc-launcher-app` and calls `rcBusy`, `rcNativeUpload` and `rcDownloadDone` in the files
+    page, which reads the `.nm` and `data-*` markup of its own listing. A replacement serves
+    the same pages, or the app changes with it.
+servers:
+  - url: /
+security:
+  - queryToken: []
+  - cookieToken: []
+tags:
+  - name: launcher
+    description: Projects, sessions and settings.
+  - name: files
+    description: The file share.
+paths:
+  /version:
+    get:
+      tags: [launcher]
+      operationId: getVersion
+      summary: The build, and whether the server is up
+      description: The one request that needs no token. The watchdog reads it.
+      security: []
+      responses:
+        "200":
+          description: Running.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [version]
+                properties:
+                  version: {type: string, description: Changes with the server's code. Empty when unknown.}
+  /:
+    get:
+      tags: [launcher]
+      operationId: getPage
+      summary: The launcher page
+      responses:
+        "200": {$ref: "#/components/responses/PageWithCookie"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+  /status:
+    get:
+      tags: [launcher]
+      operationId: getStatus
+      summary: Everything the page shows
+      description: Polled every 5 seconds. Sessions can be 10 seconds old, git 30, login 60.
+      responses:
+        "200":
+          description: The current view.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Status"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+  /launch:
+    get:
+      tags: [launcher]
+      operationId: launch
+      summary: Start a session, unless the project has one
+      description: |
+        A project never gets a second session, of any kind. The project is checked first, then
+        the model, then whether a session is live.
+      parameters:
+        - {$ref: "#/components/parameters/Project"}
+        - {$ref: "#/components/parameters/Model"}
+        - {$ref: "#/components/parameters/Json"}
+      responses:
+        "200":
+          description: The outcome, failures included. Without `json=1` it is the page, which does not say.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - {$ref: "#/components/schemas/Launched"}
+                  - {$ref: "#/components/schemas/AlreadyLive"}
+                  - {$ref: "#/components/schemas/LaunchFailed"}
+            text/html: {}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/UnknownProject"}
+  /stop:
+    get:
+      tags: [launcher]
+      operationId: stop
+      summary: Close a project's session
+      description: |
+        Closes the launcher's own session, or failing that a remote-control one started
+        elsewhere. A desk session is closed only with `desk=1`, which closes nothing else.
+      parameters:
+        - {$ref: "#/components/parameters/Project"}
+        - name: desk
+          in: query
+          description: "`1` closes the desk session instead."
+          schema: {type: string}
+        - {$ref: "#/components/parameters/Json"}
+      responses:
+        "200":
+          description: The outcome. Without `json=1` it is the page, which does not say.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - {$ref: "#/components/schemas/Stopped"}
+                  - {$ref: "#/components/schemas/StopFailed"}
+            text/html: {}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/UnknownProject"}
+  /create:
+    get:
+      tags: [launcher]
+      operationId: create
+      summary: Make a project, then launch it
+      description: |
+        The model is checked before anything is made. An existing project is left alone and not
+        launched. `launch` and `launch_reason` are what `/launch` would have said.
+      parameters:
+        - name: proj
+          in: query
+          required: true
+          description: A single name, `[A-Za-z0-9][A-Za-z0-9_-]*`, that is no category or root.
+          schema: {type: string}
+        - {$ref: "#/components/parameters/Model"}
+      responses:
+        "200":
+          description: The outcome, failures included.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - {$ref: "#/components/schemas/Created"}
+                  - {$ref: "#/components/schemas/Exists"}
+                  - {$ref: "#/components/schemas/NotCreated"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+  /addroot:
+    get:
+      tags: [launcher]
+      operationId: addRoot
+      summary: List the projects of one more directory
+      description: |
+        The path is trimmed, and a relative one is taken from the server's working directory.
+        The directory's label is the last part of its resolved real path, and its projects are
+        `label/name`.
+      parameters:
+        - name: path
+          in: query
+          required: true
+          description: The directory. `~` is the home directory.
+          schema: {type: string}
+      responses:
+        "200":
+          description: The outcome, failures included.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    additionalProperties: false
+                    required: [status]
+                    properties:
+                      status: {type: string, enum: [added, exists]}
+                  - type: object
+                    additionalProperties: false
+                    required: [status, reason]
+                    properties:
+                      status: {type: string, enum: [badpath, collision, failed]}
+                      reason: {type: string}
+        "403": {$ref: "#/components/responses/Forbidden"}
+  /settings:
+    get:
+      tags: [launcher]
+      operationId: setSetting
+      summary: Turn one switch on or off
+      parameters:
+        - name: name
+          in: query
+          required: true
+          schema: {type: string, enum: [fork, worktree]}
+        - name: "on"
+          in: query
+          description: "`1` is on. Anything else, `true` and nothing included, is off."
+          schema: {type: string}
+      responses:
+        "200":
+          description: The outcome, failures included.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    additionalProperties: false
+                    required: [status]
+                    properties:
+                      status: {type: string, enum: [set]}
+                  - type: object
+                    additionalProperties: false
+                    required: [status, reason]
+                    properties:
+                      status: {type: string, enum: [badname, failed]}
+                      reason: {type: string}
+        "403": {$ref: "#/components/responses/Forbidden"}
+  /files:
+    get:
+      tags: [files]
+      operationId: getShare
+      summary: The top folder of the share, as a page
+      responses:
+        "200": {$ref: "#/components/responses/PageWithCookie"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+  /files/{path}:
+    description: |
+      `path` is the rest of the URL and may hold several segments, which OpenAPI cannot say, so do
+      not generate a client from this one. Each segment is percent-encoded UTF-8, `+` is a plus,
+      and a trailing slash is ignored. Links and `..` are resolved first, and what then lies
+      outside the share does not exist.
+    parameters:
+      - name: path
+        in: path
+        required: true
+        schema: {type: string}
+        example: sub/hello.txt
+    get:
+      tags: [files]
+      operationId: getFile
+      summary: Download a file, or list a folder as a page
+      description: |
+        A folder's page leaves out unfinished uploads and links that lead out of the share.
+        A file is sent whole. A server may honor Range, but this one does not.
+        Links are resolved first, and the type and the name in Content-Disposition go by the
+        resolved path. Known defects, not to be relied on: a file that cannot be opened is a 200
+        with a Content-Length and no body, and one that grows during the transfer is sent
+        longer than its Content-Length.
+        The type goes by the name: `.txt`, `.html`, `.svg`, `.png`, `.jpg`, `.pdf` and `.json` get
+        their usual one, and an unknown extension `application/octet-stream`. Others depend on the
+        computer's own table.
+      responses:
+        "200":
+          description: |
+            The file, or the page. Only the page sets the cookie, and only a file has the other
+            headers named here.
+          headers:
+            Set-Cookie: {schema: {type: string}, description: On a page. As at `getPage`.}
+            Content-Disposition:
+              description: On a file. `inline; filename*=UTF-8''` and the encoded name.
+              schema: {type: string}
+            X-Content-Type-Options: {schema: {type: string, enum: [nosniff]}, description: On a file.}
+            Content-Security-Policy:
+              description: |
+                On a file whose type is `text/html`, `image/svg+xml` or ends in `xml`: a page
+                someone uploaded must not reach the cookie or these routes.
+              schema: {type: string, enum: [sandbox allow-scripts]}
+          content:
+            "*/*": {}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "404": {$ref: "#/components/responses/NotFound"}
+    head:
+      tags: [files]
+      operationId: getUploadOffset
+      summary: Ask where an upload stands
+      description: |
+        Not the headers of GET. It says nothing about the file, and answers 0 for a path that
+        cannot be uploaded to.
+      parameters:
+        - {$ref: "#/components/parameters/UploadId"}
+      responses:
+        "200":
+          description: |
+            How much is held. Once stored, it stays the full size while the file is untouched and
+            the server runs, for an upload that had an id, but only for the 256 most recent such
+            uploads. After that it is 0, and a client sends the file again.
+          headers:
+            X-Rc-Have: {required: true, schema: {type: integer, minimum: 0}}
+        "403":
+          description: No valid token.
+    put:
+      tags: [files]
+      operationId: putFile
+      summary: Upload a file, whole or from an offset
+      description: |
+        The body goes into a partial, kept across drops and restarts for at least 6 hours. When it
+        reaches or passes the total, it takes the place of any file of that name. Only
+        `done: true` means stored: a drop, a body silent for about 60 seconds, a disk that
+        refuses, or a name too long to hold the partial's suffix (over about 235 bytes) is a 200
+        with `done: false`. How much of a dropped body is kept is not promised.
+        A name ending in `.rcpart` is reserved for partials: it is left out of listings, and
+        what is stored under it may be swept after 6 hours. `%2F` in the path is a separator.
+        An empty `X-Rc-Offset` or `X-Rc-Total` is a 400, unlike an empty query parameter.
+        Checked in the order target, folder, length, offset, total, gap. A refusal closes the
+        connection, and a client still sending may never read it.
+      parameters:
+        - {$ref: "#/components/parameters/UploadId"}
+        - name: X-Rc-Offset
+          in: header
+          description: Where the body starts. What is held past it is cut off first.
+          schema: {type: integer, minimum: 0, default: 0}
+        - name: X-Rc-Total
+          in: header
+          description: The size of the whole file. By default the offset plus this body.
+          schema: {type: integer, minimum: 1}
+        - name: Content-Length
+          in: header
+          required: true
+          schema: {type: integer, minimum: 0}
+      requestBody:
+        required: true
+        content:
+          "*/*": {}
+      responses:
+        "200":
+          description: Received.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    additionalProperties: false
+                    required: [ok, done, name]
+                    properties:
+                      ok: {type: boolean, enum: [true]}
+                      done: {type: boolean, enum: [true]}
+                      name: {type: string}
+                  - type: object
+                    additionalProperties: false
+                    required: [ok, done, have]
+                    properties:
+                      ok: {type: boolean, enum: [true]}
+                      done: {type: boolean, enum: [false]}
+                      have: {type: integer, minimum: 0}
+        "400":
+          description: "`bad offset` or `bad total`. An empty file is a bad total."
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "403": {$ref: "#/components/responses/ForbiddenOrBadTarget"}
+        "404":
+          description: "`no such folder`. An upload never makes one."
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+        "409":
+          description: "`gap`: the offset is past what is held."
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [error, have]
+                properties:
+                  error: {type: string, enum: [gap]}
+                  have: {type: integer, minimum: 0}
+        "411":
+          description: "`length required`: no usable Content-Length, so a chunked body too."
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Error"}
+    delete:
+      tags: [files]
+      operationId: deleteFile
+      summary: Delete one file
+      description: |
+        A link is resolved first, so deleting one deletes its target. In a folder that cannot be
+        written the answer is an HTML 500, which is not promised.
+      responses:
+        "200":
+          description: Deleted.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [ok]
+                properties:
+                  ok: {type: boolean, enum: [true]}
+        "403": {$ref: "#/components/responses/ForbiddenOrBadTarget"}
+components:
+  securitySchemes:
+    queryToken: {type: apiKey, in: query, name: token}
+    cookieToken: {type: apiKey, in: cookie, name: rc_token}
+  parameters:
+    Project:
+      name: proj
+      in: query
+      required: true
+      description: An id from `projects` in `/status`.
+      schema: {type: string}
+      example: group/name
+    Model:
+      name: model
+      in: query
+      description: |
+        A name or full ID the server knows. An unknown one is a failure whose `reason` lists them.
+        By default the server's own pick, `model` in `/status`, which this may refuse.
+      schema: {type: string}
+      example: sonnet
+    Json:
+      name: json
+      in: query
+      description: "`1` asks for JSON. Anything else gets the page."
+      schema: {type: string}
+    UploadId:
+      name: X-Rc-Id
+      in: header
+      description: |
+        Marks the file being sent. Another id, or none, is another upload of the same name. The
+        clients send the size and the modification time.
+      schema: {type: string}
+  responses:
+    Forbidden:
+      description: No valid token.
+      content:
+        text/html: {}
+    NotFound:
+      description: No such thing, or it is outside the share.
+      content:
+        text/html: {}
+    UnknownProject:
+      description: "`unknown project`, as JSON with or without `json=1`."
+      content:
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+    ForbiddenOrBadTarget:
+      description: |
+        No valid token, as HTML, or `bad target`, as JSON: a folder, the share itself or a path
+        outside it. A DELETE of a file that is not there is one too.
+      content:
+        text/html: {}
+        application/json:
+          schema: {$ref: "#/components/schemas/Error"}
+    PageWithCookie:
+      description: The page. It sets the cookie the page's own requests use, every time.
+      headers:
+        Set-Cookie:
+          required: true
+          description: "`rc_token=` and the token, then `HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000`."
+          schema: {type: string}
+        Referrer-Policy: {required: true, schema: {type: string, enum: [no-referrer]}}
+      content:
+        text/html: {}
+  schemas:
+    Error:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: string
+          enum: [unknown project, bad target, no such folder, length required, bad offset, bad total]
+    ProjectIds:
+      type: array
+      description: Sorted. Can name a directory that is not, or no longer, in `projects`.
+      items: {type: string}
+    Kind:
+      type: string
+      enum: [tmux, desk, extrc]
+      description: |
+        `tmux` was started by the launcher, `desk` by someone at the computer, `extrc` is remote
+        control started some other way.
+    Status:
+      type: object
+      additionalProperties: false
+      required: [projects, running, login, states, desk, extrc, git, roots, model, settings]
+      properties:
+        projects:
+          type: array
+          description: Every project, sorted. `name`, or `group/name` in a category or an added root.
+          items: {type: string, pattern: "^[A-Za-z0-9][A-Za-z0-9_-]*(/[A-Za-z0-9][A-Za-z0-9_-]*)?$"}
+        running: {$ref: "#/components/schemas/ProjectIds"}
+        desk: {$ref: "#/components/schemas/ProjectIds"}
+        extrc: {$ref: "#/components/schemas/ProjectIds"}
+        login: {type: string, enum: [ok, loggedout, unknown]}
+        states:
+          type: object
+          description: The turn, by project, as last reported within the hour. Outlives the session.
+          additionalProperties: {type: string, enum: [working, waiting, idle]}
+        git:
+          type: object
+          description: By project, for those inside a git work tree. A plain folder under a repository counts.
+          additionalProperties:
+            type: object
+            additionalProperties: false
+            required: [b, d]
+            properties:
+              b: {type: string, description: The branch.}
+              d: {type: boolean, description: "There is a change, or an untracked file."}
+        roots:
+          type: object
+          description: The added roots, name to directory.
+          additionalProperties: {type: string}
+        model: {type: string, description: "What a launch uses when it names none, not what any session runs."}
+        settings:
+          type: object
+          additionalProperties: false
+          required: [fork, worktree]
+          properties:
+            fork: {type: boolean, description: "In effect, so false while `worktree` is on."}
+            worktree: {type: boolean}
+    Launched:
+      type: object
+      additionalProperties: false
+      required: [status, proj]
+      properties:
+        status: {type: string, enum: [launched]}
+        proj: {type: string}
+    AlreadyLive:
+      type: object
+      additionalProperties: false
+      required: [status, proj, kind]
+      properties:
+        status: {type: string, enum: [already]}
+        proj: {type: string}
+        kind: {$ref: "#/components/schemas/Kind"}
+        note: {type: string, description: Only when a model was asked for. It was not applied.}
+    LaunchFailed:
+      type: object
+      additionalProperties: false
+      required: [status, proj, reason]
+      properties:
+        status: {type: string, enum: [failed]}
+        proj: {type: string}
+        reason: {type: string, minLength: 1}
+    Stopped:
+      type: object
+      additionalProperties: false
+      required: [status, proj]
+      properties:
+        status:
+          type: string
+          enum: [stopped, idle]
+          description: "`idle`: there was none that this call may close."
+        proj: {type: string}
+    StopFailed:
+      type: object
+      additionalProperties: false
+      required: [status, proj, reason]
+      properties:
+        status: {type: string, enum: [failed]}
+        proj: {type: string}
+        reason: {type: string}
+    Created:
+      type: object
+      additionalProperties: false
+      required: [status, proj, launch]
+      properties:
+        status: {type: string, enum: [created]}
+        proj: {type: string}
+        launch: {type: string, enum: [launched, already, failed]}
+        launch_reason: {type: string, description: "Why it failed, or the kind that was already live."}
+    Exists:
+      type: object
+      additionalProperties: false
+      required: [status, proj]
+      properties:
+        status: {type: string, enum: [exists]}
+        proj: {type: string}
+        note: {type: string, description: Only when a model was asked for. It was not applied.}
+    NotCreated:
+      type: object
+      additionalProperties: false
+      required: [status, proj, reason]
+      properties:
+        status: {type: string, enum: [badname, failed]}
+        proj: {type: string}
+        reason: {type: string}

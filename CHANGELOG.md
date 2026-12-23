@@ -2,6 +2,16 @@
 
 Human-facing chronological record; newest first. One entry per change — what and why.
 
+## 2026-12-22
+
+- 2026-12-22: `api/` holds the launcher's HTTP contract, and `tests/contract` holds a running
+  server to it. Why: a native app and a possible Go server both need today's behavior written
+  down and provable. `current.yaml` describes the routes as they are; `v1.yaml` is a draft for
+  the app, which no server answers yet. The tests talk HTTP only, so `RC_CONTRACT_CMD` can name
+  any server. They pass on macOS and on Ubuntu 24.04, and each of 70 deliberately broken
+  copies of the launcher fails at least one test. Five reviewers (spec against code, the
+  tests, the v1 draft) found about 40 gaps, which are folded into both documents and the tests.
+  No launcher code changed.
 - 2026-12-22: CI runs Python 3.14, not 3.13. Why: the launcher runs on 3.14, and nothing else
   used 3.13. No older version is tested now, so a host with one needs 3.14 before the launcher
   can move there.

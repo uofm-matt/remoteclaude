@@ -1,0 +1,624 @@
+openapi: 3.0.3
+info:
+  title: remoteclaude API
+  version: 1.0.0-draft
+  license:
+    name: MIT
+    url: https://opensource.org/license/mit
+  description: |
+    Start, watch and close Claude Code sessions on one computer, and use its file share.
+    A draft: no server answers these routes yet. `README.md` beside this file has the reasons.
+    The computer may run macOS or Linux, and nothing here depends on which.
+
+    Rules for every operation:
+    - A 2xx means it is as asked. Every other status is a failure, and `detail` says why in
+      words for a person. Each operation gives a status one meaning, so a client decides by
+      the status alone.
+    - Every operation is safe to send again after a lost answer. An answer that did arrive is
+      final, so a client does not retry it on its own. The exceptions are the 409 of
+      `sendUpload` and a 502, 503 or 504 from a proxy.
+    - A 500 is a bug in the server, so it is not listed. A body that is not a Problem did not
+      come from an operation here: with a valid token the path or method is unknown, or a proxy
+      answered. Without one, every path is a 401. HEAD and OPTIONS are a 405, and no answer
+      carries a CORS header.
+    - A status an operation does not list is a failure that is not retried, except a 502, 503
+      or 504. No operation honors Range, so a 206 or a 416 never comes.
+    - The server checks the token before it reads a body and never sends `100 Continue` first.
+      After it refuses a request without reading the body, it closes the connection.
+    - A query value is percent-encoded UTF-8, `+` in a query is a space (send a plus as `%2B`),
+      and a name is sent exactly as listed, with no Unicode normalization.
+    - A pattern matches the whole string, so a trailing newline does not fit. A length counts
+      characters (code points), and a name on disk is at most 255 bytes.
+    - A list holds at most 5000 entries. A server with more leaves the rest out and sets
+      `truncated` to true.
+    - No member of an answer is ever null. A member with nothing to say is left out.
+    - A client ignores members it does not know and treats an unlisted enum value as the
+      schema says. The server refuses with a 400 what does not fit: a parameter or
+      member, a member it does not know, or a JSON body over 64 KiB.
+    - GET changes nothing.
+    - Wait 30 seconds for an answer. Starting and closing a session take several.
+    - A token runs code on the computer, and a session it starts can make more tokens. There
+      are no lesser tokens. A revoked token stops working at the next request. One already
+      sending a body finishes that request.
+servers:
+  - url: /api/v1
+security:
+  - deviceToken: []
+tags:
+  - name: launcher
+    description: Projects, sessions and settings.
+  - name: files
+    description: The file share, except its bytes.
+  - name: bytes
+    description: Raw file bytes. Write these two calls by hand, to stream.
+paths:
+  /status:
+    get:
+      tags: [launcher]
+      operationId: getStatus
+      summary: Everything the launcher screen shows
+      description: |
+        Poll it every 5 seconds. What this API changed shows in the next answer. What changed
+        elsewhere can lag: sessions by 10 seconds, git by 30, login by 60.
+
+        One part that cannot be read, or is slow, is left out or `unknown`. It never fails the
+        answer or holds it for more than 5 seconds. The answer holds no clock and the projects
+        are sorted by `id`, so an unchanged view is an equal answer.
+      responses:
+        "200":
+          description: The current view.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Status"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+  /launch:
+    post:
+      tags: [launcher]
+      operationId: launchSession
+      summary: Make sure a project has a live session
+      description: |
+        A project never gets a second session. If one is live, of any kind, nothing is
+        started, its model stays as it is, and `changed` is false. A `launcher` session says
+        which model it runs, in `Session.model`.
+
+        Answers when the outcome is known: about 3 seconds, or 7 when resuming the last
+        conversation fails and it starts fresh. Meanwhile `getStatus` shows the session as
+        `starting`. The launch goes on if the client hangs up. Launches and stops of one
+        project take turns, so a second call waits for the first and then reports what it finds.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/LaunchRequest"}
+      responses:
+        "200":
+          description: The project has a live session. `changed` is true if this call started it.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProjectResult"}
+        "400":
+          description: Not a LaunchRequest, or `model` is not in `Status.models`. Nothing was started.
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NoSuchProject"}
+        "409":
+          description: |
+            The session did not stay up, and nothing is left running. `detail` holds the last
+            line it printed.
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+              example: {detail: "Claude looks logged out. Run claude /login on the computer. It said: Please log in"}
+  /stop:
+    post:
+      tags: [launcher]
+      operationId: stopSession
+      summary: Close one kind of session of a project
+      description: |
+        Closes only the kind that is named, so a desk session is closed only by a request that
+        says `desk`. Answers when it is gone, within about 7 seconds.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/StopRequest"}
+      responses:
+        "200":
+          description: |
+            No session of that kind is live. `changed` is false if there was none. `project`
+            shows what still is.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProjectResult"}
+        "400": {$ref: "#/components/responses/Invalid"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NoSuchProject"}
+        "409":
+          description: It is still running after an interrupt and a kill.
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+  /projects:
+    post:
+      tags: [launcher]
+      operationId: createProject
+      summary: Make sure a top-level project exists
+      description: |
+        Makes the directory, runs git init and writes a stub CLAUDE.md. An existing project is
+        left alone. It starts nothing: call `launchSession` next.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/NewProject"}
+      responses:
+        "200":
+          description: The project exists. `changed` is true if this call made it.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/ProjectResult"}
+        "400": {$ref: "#/components/responses/Invalid"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "409":
+          description: |
+            The name is taken by something that is not a project: a category, a root, a file, or
+            another spelling on a disk that ignores case.
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "507": {$ref: "#/components/responses/NotStored"}
+  /roots:
+    post:
+      tags: [launcher]
+      operationId: addRoot
+      summary: List the projects of one more directory
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/NewRoot"}
+      responses:
+        "200":
+          description: The directory is a root. `changed` is true if this call added it.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/RootResult"}
+        "400":
+          description: |
+            Not a NewRoot, or not a directory that can be a root: relative, missing, unreadable,
+            too broad, or with a name that cannot start a project `id`.
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "409":
+          description: |
+            Its name is taken, or it overlaps the projects directory, another root or the file
+            share.
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "507": {$ref: "#/components/responses/NotStored"}
+  /settings:
+    put:
+      tags: [launcher]
+      operationId: putSettings
+      summary: Set how later launches behave
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/SettingsRequest"}
+      responses:
+        "204":
+          description: Stored.
+        "400": {$ref: "#/components/responses/Invalid"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "507": {$ref: "#/components/responses/NotStored"}
+  /folder:
+    get:
+      tags: [files]
+      operationId: listFolder
+      summary: List one folder of the share
+      parameters:
+        - name: path
+          in: query
+          description: The folder, written like `FilePath`. Left out or empty, it is the top of the share.
+          schema:
+            type: string
+            maxLength: 4096
+            pattern: "^([^/\\x00]+(/[^/\\x00]+)*)?$"
+          example: sub
+      responses:
+        "200":
+          description: The folder.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Folder"}
+        "400": {$ref: "#/components/responses/Invalid"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/NotPermitted"}
+        "404":
+          description: No such folder. A file, or a path that a link takes out of the share, gets the same answer.
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+  /file:
+    parameters:
+      - $ref: "#/components/parameters/FilePath"
+    get:
+      tags: [bytes]
+      operationId: downloadFile
+      summary: Download one file
+      description: |
+        The type is always application/octet-stream, so pick a viewer from the name.
+        The server opens the file first, takes its size from that open file, sends exactly that
+        many bytes, and closes the connection if the file ends short. Range is never honored: a
+        download that dropped starts again from the beginning.
+      responses:
+        "200":
+          description: The whole file.
+          headers:
+            Content-Disposition:
+              required: true
+              description: "`attachment; filename*=UTF-8''` and the percent-encoded last name."
+              schema: {type: string}
+            Last-Modified:
+              required: true
+              schema: {type: string}
+          content:
+            application/octet-stream:
+              schema: {type: string, format: binary}
+        "400": {$ref: "#/components/responses/Invalid"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/NotPermitted"}
+        "404": {$ref: "#/components/responses/NoSuchFile"}
+    delete:
+      tags: [files]
+      operationId: deleteFile
+      summary: Delete one file
+      description: |
+        Never a folder, and never a partial upload. After a lost answer, a 404 means the file is
+        gone, or it is a folder.
+      responses:
+        "204":
+          description: Deleted.
+        "400": {$ref: "#/components/responses/Invalid"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/NotPermitted"}
+        "404": {$ref: "#/components/responses/NoSuchFile"}
+  /upload:
+    parameters:
+      - $ref: "#/components/parameters/FilePath"
+      - name: size_bytes
+        in: query
+        required: true
+        description: The size of the whole file. An empty file cannot be uploaded.
+        schema: {type: integer, format: int64, minimum: 1, maximum: 9223372036854775807}
+        example: 5
+      - name: key
+        in: query
+        required: true
+        description: |
+          Marks these exact bytes. An upload is known by its path, size and key: the same three
+          go on where they stopped, anything else starts over. Use the file's modification
+          time, or a random value kept with the queued file when the time is unknown.
+        schema: {type: string, minLength: 1, maxLength: 200}
+        example: "1700000000000"
+    get:
+      tags: [files]
+      operationId: getUpload
+      summary: Ask where an upload stands
+      description: |
+        Call it before the first byte and after any failure, then go on from `received`. It
+        gives every lasting refusal while there is no body to lose, because a refusal sent
+        while a large body is on its way may never be read.
+      responses:
+        "200":
+          description: Where the upload stands. A new one has 0 bytes.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Upload"}
+        "400":
+          description: A parameter does not fit, the name is too long for the disk, or a folder has that name.
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NoFolder"}
+        "507":
+          description: The folder cannot be written, or there is no room for the rest of the file.
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+    put:
+      tags: [bytes]
+      operationId: sendUpload
+      summary: Add bytes at the end of an upload
+      description: |
+        The body is the file from `offset` on, all the rest or a part, with a Content-Length.
+        Send until `stored` is true. Only then does the file appear under its name, whole, in
+        place of any file that had it.
+
+        The bytes held only ever grow. What arrived before a connection was lost is kept, for at
+        least 6 hours and across a restart. The newest PUT of an upload takes over, even one that
+        gets the 409, and an older one still open stores nothing more.
+
+        There is one partial per path. A new `size_bytes` or `key` for the same path replaces it.
+        Its file name is a digest of the three values and never built from `key`, which is data
+        only. Partials are dropped after 7 days, and one that would leave less room than the
+        rest of the file needs, or push all partials past the server's limit, is a 507.
+        `deleteFile` leaves a partial alone. A PUT that finds a folder where the file goes is a
+        400 and discards the partial.
+      parameters:
+        - name: offset
+          in: query
+          required: true
+          description: Where the body starts. It must equal the bytes the server holds.
+          schema: {type: integer, format: int64, minimum: 0}
+          example: 0
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: {type: string, format: binary}
+            example: hello
+      responses:
+        "200":
+          description: The whole body is on disk.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Upload"}
+        "400":
+          description: |
+            As for `getUpload`, or no Content-Length, or the body would end past `size_bytes`.
+            Nothing from the body was stored.
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "404": {$ref: "#/components/responses/NoFolder"}
+        "409":
+          description: |
+            `offset` is not what the server holds, or a newer PUT took over. Call `getUpload` and
+            go on from there.
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "507": {$ref: "#/components/responses/NotStored"}
+components:
+  securitySchemes:
+    deviceToken:
+      type: http
+      scheme: bearer
+      description: |
+        One token per device, made and revoked by a command on the computer. The only
+        credential: a cookie or a token in the address counts as none. No route here makes one.
+  parameters:
+    FilePath:
+      name: path
+      in: query
+      required: true
+      description: |
+        Names joined by `/`, from the top of the share. A name that is `.` or `..`, or that ends
+        in `.rcpart` in any letter case, is a 400. A link whose target is outside the share does
+        not exist, for every operation, a delete or an upload included. A link that stays inside
+        is followed for reading, and deleting or uploading acts on the link itself.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 4096
+        pattern: "^[^/\\x00]+(/[^/\\x00]+)*$"
+      example: hello.txt
+  responses:
+    Invalid:
+      description: The request does not fit the schema, or the rules beside it.
+      content:
+        application/problem+json:
+          schema: {$ref: "#/components/schemas/Problem"}
+    Unauthorized:
+      description: |
+        No valid device token. Checked before everything else, with the same answer for every
+        path, an unknown one included, so it says nothing about what exists.
+      headers:
+        WWW-Authenticate:
+          required: true
+          schema: {type: string, enum: [Bearer]}
+      content:
+        application/problem+json:
+          schema: {$ref: "#/components/schemas/Problem"}
+    NotPermitted:
+      description: It is there, but the server's own account may not do that to it.
+      content:
+        application/problem+json:
+          schema: {$ref: "#/components/schemas/Problem"}
+    NoSuchProject:
+      description: No project has that `id`.
+      content:
+        application/problem+json:
+          schema: {$ref: "#/components/schemas/Problem"}
+    NoSuchFile:
+      description: No such file. A folder, or a path that a link takes out of the share, gets the same answer.
+      content:
+        application/problem+json:
+          schema: {$ref: "#/components/schemas/Problem"}
+    NoFolder:
+      description: The folder to upload into does not exist in the share. An upload never makes one.
+      content:
+        application/problem+json:
+          schema: {$ref: "#/components/schemas/Problem"}
+    NotStored:
+      description: The disk refused the write, for example because it is full.
+      content:
+        application/problem+json:
+          schema: {$ref: "#/components/schemas/Problem"}
+  schemas:
+    Status:
+      type: object
+      required: [api, host, build, login, settings, models, default_model, projects]
+      properties:
+        api: {type: integer, minimum: 1, description: "The newest version of this API the server speaks. 1 here."}
+        truncated: {type: boolean, description: True when `projects` stops at its limit.}
+        host: {type: string, description: "The computer's short name, the first part of a session's name in the Claude app."}
+        build: {type: string, description: "Changes when the server's code does. To show, or to compare for equality."}
+        login: {$ref: "#/components/schemas/LoginState"}
+        settings: {$ref: "#/components/schemas/Settings"}
+        models:
+          type: array
+          description: Every model a launch may name, in the order to show them.
+          minItems: 1
+          items: {$ref: "#/components/schemas/Model"}
+        default_model: {type: string, description: The `id` in `models` that a launch uses when it names none. Always one of them.}
+        projects:
+          type: array
+          description: Every project, sorted by `id` in code point order.
+          items: {$ref: "#/components/schemas/Project"}
+    LoginState:
+      type: string
+      enum: [ok, logged_out, unknown]
+      description: |
+        Whether Claude is logged in on the computer. While `logged_out`, launches fail until
+        `claude /login` is run there. Treat an unlisted value as `unknown`.
+    Settings:
+      type: object
+      description: As stored, whether or not they have an effect now.
+      required: [fork, worktree]
+      properties:
+        fork: {type: boolean, description: A launch that resumes branches the conversation. No effect while `worktree` is true.}
+        worktree: {type: boolean, description: "Each session gets its own git worktree, and starts fresh."}
+    Model:
+      type: object
+      required: [id, label]
+      properties:
+        id: {type: string}
+        label: {type: string, description: What to show.}
+    Project:
+      type: object
+      required: [id, sessions]
+      properties:
+        id: {type: string, description: "`name`, or `group/name` in a category or an added root. Its only name: show it and send it as it is.", example: group/name}
+        sessions:
+          type: array
+          description: |
+            What is live, at most one entry of each kind, in the order launcher, desk, external.
+            Empty when nothing is, so a launch would start one.
+          items: {$ref: "#/components/schemas/Session"}
+        git: {$ref: "#/components/schemas/GitState"}
+    Session:
+      type: object
+      required: [kind, state]
+      properties:
+        kind: {$ref: "#/components/schemas/SessionKind"}
+        state: {$ref: "#/components/schemas/SessionState"}
+        model: {type: string, description: "The `id` of the model a `launcher` session runs. Left out when it is not one of `Status.models`, or for another kind."}
+    SessionKind:
+      type: string
+      enum: [launcher, desk, external]
+      description: |
+        `launcher` was started by this server. `desk` is one someone opened on the computer
+        itself. `external` is remote control started some other way, and is not reported while a
+        `launcher` session is live. Show an unlisted value as live, with no way to close it.
+    SessionState:
+      type: string
+      enum: [starting, working, waiting, idle, unknown]
+      description: |
+        `starting` is a launch whose outcome is not known yet. `working`, `waiting` (for the user)
+        and `idle` are the turn, known only for a `launcher` session that said so in the last
+        hour. `unknown` is live and no more. Treat an unlisted value as `unknown`.
+    GitState:
+      type: object
+      description: Left out when the project's own folder is not the top of a git work tree, or git did not answer.
+      required: [branch, dirty]
+      properties:
+        branch: {type: string, description: "`(detached)` for a detached head."}
+        dirty: {type: boolean, description: There is an uncommitted change or an untracked file.}
+    LaunchRequest:
+      type: object
+      additionalProperties: false
+      required: [project]
+      properties:
+        project: {type: string, maxLength: 511, description: A project `id`., example: group/name}
+        model:
+          type: string
+          nullable: true
+          maxLength: 100
+          description: An `id` from `Status.models`. Left out or null, it is the default model.
+    StopRequest:
+      type: object
+      additionalProperties: false
+      required: [project, kind]
+      properties:
+        project: {type: string, maxLength: 511, description: A project `id`., example: group/name}
+        kind: {$ref: "#/components/schemas/SessionKind"}
+    SettingsRequest:
+      type: object
+      additionalProperties: false
+      description: |
+        What they mean is in `Settings`. A member left out stays as it is, so a client changes
+        one switch without knowing the others, and a switch added later breaks no client.
+      minProperties: 1
+      properties:
+        fork: {type: boolean}
+        worktree: {type: boolean}
+    NewProject:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: {type: string, maxLength: 255, pattern: "^[A-Za-z0-9][A-Za-z0-9_-]*$"}
+    ProjectResult:
+      type: object
+      required: [changed, project]
+      properties:
+        changed: {type: boolean, description: False when it already was as asked.}
+        project: {$ref: "#/components/schemas/Project"}
+    NewRoot:
+      type: object
+      additionalProperties: false
+      required: [path]
+      properties:
+        path: {type: string, maxLength: 4096, pattern: "^(/|~/)", description: "Absolute, or from the home directory with `~/`."}
+    RootResult:
+      type: object
+      required: [changed]
+      properties:
+        changed: {type: boolean, description: False when it already was a root.}
+    Folder:
+      type: object
+      required: [items]
+      properties:
+        truncated: {type: boolean, description: True when `items` stops at its limit.}
+        items:
+          type: array
+          description: |
+            In no promised order. Left out are unfinished uploads, links that lead nowhere or
+            out of the share, names that are not UTF-8, and anything that is neither file nor
+            folder.
+          items: {$ref: "#/components/schemas/Entry"}
+    Entry:
+      type: object
+      required: [name, is_folder, modified_at]
+      properties:
+        name: {type: string}
+        is_folder: {type: boolean}
+        modified_at: {type: string, format: date-time, description: In UTC.}
+        size_bytes: {type: integer, format: int64, minimum: 0, maximum: 9223372036854775807, description: For a file only.}
+    Upload:
+      type: object
+      required: [received, stored]
+      properties:
+        received: {type: integer, format: int64, minimum: 0, description: Bytes the server holds. The next body starts here.}
+        stored:
+          type: boolean
+          description: |
+            The file is in place. This and nothing else means the upload is done. It stays true
+            while the file is untouched and the server runs, for the 256 most recent uploads.
+            After that the server may answer 0 and false, and the file is sent again.
+    Problem:
+      type: object
+      description: RFC 9457, with the one member a client needs.
+      required: [detail]
+      properties:
+        detail: {type: string, minLength: 1, description: "Why, in words for a person."}
