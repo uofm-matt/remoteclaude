@@ -1,0 +1,229 @@
+package main
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+	"unicode"
+)
+
+// A process scan tells which projects have a claude the launcher did not start. It is cached
+// (RC_DESK_TTL) because the phone polls /status every few seconds, and every pass forks ps and
+// lsof.
+
+const (
+	kindUnknown = -1
+	kindDesk    = 0
+	kindRemote  = 1
+)
+
+type claudeProc struct {
+	pid  int
+	cwd  string
+	kind int // kindDesk, kindRemote, or kindUnknown when ps would not say
+}
+
+// tool finds a helper binary. A service runs under a minimal PATH that omits /usr/sbin, so a
+// bare "lsof" is not found; resolve it up front and fall back to the known places.
+func tool(name string, fallbacks ...string) string {
+	if p, err := exec.LookPath(name); err == nil {
+		return p
+	}
+	for _, p := range fallbacks {
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	return name
+}
+
+// runTool is a helper's stdout, tolerating a missing binary or a failing exit.
+func runTool(bin string, args ...string) string {
+	out, _ := exec.Command(bin, args...).Output()
+	return string(out)
+}
+
+// splitWS is Python's str.split(None, n-1): at most n fields, the last keeping its inner
+// whitespace.
+func splitWS(s string, n int) []string {
+	var out []string
+	for len(out) < n-1 {
+		s = strings.TrimLeftFunc(s, unicode.IsSpace)
+		i := strings.IndexFunc(s, unicode.IsSpace)
+		if i < 0 {
+			break
+		}
+		out = append(out, s[:i])
+		s = s[i:]
+	}
+	if s = strings.TrimLeftFunc(s, unicode.IsSpace); s != "" {
+		out = append(out, s)
+	}
+	return out
+}
+
+func procCwds(pids []string) map[string]string {
+	cwds := map[string]string{}
+	var unread []string
+	for _, pid := range pids {
+		link := "/proc/" + pid + "/cwd" // Linux reads the symlink; macOS falls to lsof
+		if fi, err := os.Lstat(link); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+			if target, err := os.Readlink(link); err == nil {
+				cwds[pid] = target
+			}
+		} else {
+			unread = append(unread, pid)
+		}
+	}
+	if len(unread) == 0 {
+		return cwds
+	}
+	owner := ""
+	lsof := tool("lsof", "/usr/sbin/lsof", "/usr/bin/lsof")
+	for _, ln := range strings.Split(runTool(lsof, "-a", "-d", "cwd", "-p", strings.Join(unread, ","), "-Fn"), "\n") {
+		switch {
+		case strings.HasPrefix(ln, "p"):
+			owner = ln[1:]
+		case strings.HasPrefix(ln, "n"):
+			cwds[owner] = ln[1:]
+		}
+	}
+	return cwds
+}
+
+// scanClaudes lists every live claude with its cwd and kind. One scan feeds every consumer
+// (desk badge and takeover take the non-remote ones, the external-RC badge and stop the
+// remote ones), so their idea of "a claude" cannot drift apart. At most three tool calls.
+func scanClaudes() []claudeProc {
+	me := strconv.Itoa(os.Getpid())
+	ps := tool("ps", "/bin/ps", "/usr/bin/ps")
+	var pids []string
+	for _, ln := range strings.Split(runTool(ps, "-A", "-ww", "-o", "pid=", "-o", "ppid=", "-o", "comm="), "\n") {
+		f := splitWS(ln, 3)
+		// ppid: our own `claude auth status` probe is not a session
+		if len(f) == 3 && f[1] != me && filepath.Base(strings.TrimSpace(f[2])) == "claude" {
+			pids = append(pids, f[0])
+		}
+	}
+	if len(pids) == 0 {
+		return nil
+	}
+	isRemote := map[string]bool{}
+	for _, ln := range strings.Split(runTool(ps, "-ww", "-o", "pid=", "-o", "command=", "-p", strings.Join(pids, ",")), "\n") {
+		if f := splitWS(ln, 2); len(f) == 2 {
+			isRemote[f[0]] = strings.Contains(f[1], "remote-control")
+		}
+	}
+	cwds := procCwds(pids)
+	var out []claudeProc
+	for _, pid := range pids {
+		cwd, ok := cwds[pid]
+		if !ok {
+			continue
+		}
+		n, err := strconv.Atoi(pid)
+		if err != nil {
+			continue
+		}
+		kind := kindUnknown
+		if remote, listed := isRemote[pid]; listed {
+			kind = kindDesk
+			if remote {
+				kind = kindRemote
+			}
+		}
+		out = append(out, claudeProc{n, cwd, kind})
+	}
+	return out
+}
+
+// sessionPIDs: live claude pids rooted in proj of the given kind, by a fresh scan. Scoped by
+// cwd, so another project's sessions are never touched; one of unknown kind is in neither list.
+func (s *Server) sessionPIDs(proj string, kind int) []int {
+	root := s.projectDir(proj)
+	var out []int
+	for _, p := range scanClaudes() {
+		if p.kind == kind && (p.cwd == root || strings.HasPrefix(p.cwd, root+"/")) {
+			out = append(out, p.pid)
+		}
+	}
+	return out
+}
+
+// relProject is the project a cwd below the parent belongs to: "group/name" when the first
+// segment is a category, else the first segment.
+func (s *Server) relProject(rel string) string {
+	parts := strings.Split(rel, "/")
+	if s.cfg.Groups[parts[0]] && len(parts) > 1 {
+		return parts[0] + "/" + parts[1]
+	}
+	return parts[0]
+}
+
+// badged: projects with a live desk (remote=false) or remote-control (remote=true) claude
+// rooted in them, named as projects() names them. An unknown kind shows as desk: hiding it
+// would let a launch start a second session.
+func (s *Server) badged(remote bool) []string {
+	roots := s.extraRoots()
+	parent := s.cfg.Parent + "/"
+	seen := map[string]bool{}
+	for _, p := range s.st().desk.get(struct{}{}) {
+		if (p.kind == kindRemote) != remote {
+			continue
+		}
+		matched := false
+		for _, r := range roots {
+			if rest, ok := strings.CutPrefix(p.cwd, r.path+"/"); ok {
+				seen[r.label+"/"+strings.SplitN(rest, "/", 2)[0]] = true
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			if rest, ok := strings.CutPrefix(p.cwd, parent); ok {
+				seen[s.relProject(rest)] = true
+			}
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for k := range seen {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func processAlive(pid int) bool {
+	return syscall.Kill(pid, 0) != syscall.ESRCH
+}
+
+// killPIDs: SIGTERM, wait, SIGKILL any straggler. Graceful so each claude flushes its
+// transcript and deregisters before dying, and the thread stays resumable.
+func killPIDs(pids []int) []int {
+	for _, pid := range pids {
+		_ = syscall.Kill(pid, syscall.SIGTERM)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	anyAlive := func() bool {
+		for _, pid := range pids {
+			if processAlive(pid) {
+				return true
+			}
+		}
+		return false
+	}
+	for time.Now().Before(deadline) && anyAlive() {
+		time.Sleep(150 * time.Millisecond)
+	}
+	for _, pid := range pids {
+		if processAlive(pid) {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+	}
+	return pids
+}
