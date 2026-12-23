@@ -13,7 +13,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.14"
-      - run: pip install ruff tzdata coverage bandit ty
+      # openapi-spec-validator brings the YAML and JSON Schema readers tests/contract needs;
+      # without them it skips, which would pass silently
+      - run: pip install ruff tzdata coverage bandit ty openapi-spec-validator
       # tests/test_tmux_real.py skips without it, which would pass silently
       - run: sudo apt-get update && sudo apt-get install -y tmux
       - name: Lint (real errors — F/E9 floor from pyproject)

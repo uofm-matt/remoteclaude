@@ -127,3 +127,13 @@ Written by `refute.py`; the format is parsed, so keep the `- key: value` shape.
 - oracle: lsof run from Python under the LaunchAgent's environment returned a non-ASCII cwd intact, because Python's locale coercion gives the child LC_CTYPE=C.UTF-8
 - cost: one scratch script
 - unmeasured: a backslash or control character in a root path IS escaped and never matches (measured); left unfixed as not reachable here
+
+## The scan skips children of the launcher process (ppid == own pid), so it can hide a real Claude session the launcher started and allow a second one
+
+- scope: `rc_desk.py`
+- verdict: REFUTED
+- measured: 2026-12-22
+- commit: f7aaaa4b9dfc3467e34bcb78aab4efe46a8ac2df
+- oracle: ps parentage of every live session: parents are tmux or zsh, never the launcher; the only claude process the launcher starts directly is the auth status login check
+- cost: one read-only ps check; raised by one panel model (lead 3e189a4b, job 50bb38e4)
+- unmeasured: a future launch path that starts claude directly instead of through tmux would be hidden

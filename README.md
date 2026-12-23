@@ -90,6 +90,9 @@ directory name under `~/projects`.
 | `/addroot?path=D` | Register an extra project root. |
 | `/version` | Unauthenticated build stamp, used by the watchdog. |
 
+`api/current.yaml` describes every route in OpenAPI, and `tests/contract` holds a running server to
+it. `api/README.md` covers both, and the `/api/v1` draft for a native app.
+
 ## Android app
 
 Optional. The [`android/`](android/) subproject is a thin native WebView wrapper: a
