@@ -33,6 +33,7 @@ class SafeHandler(BaseHTTPRequestHandler):
         except ValueError:
             self.send_error(400)
             return False
+        self._received = True
         return True
 
     def flush_headers(self) -> None:
@@ -44,11 +45,13 @@ class SafeHandler(BaseHTTPRequestHandler):
         a 500; one that has cannot be repaired, so the connection just ends. The reply goes
         first and the logging after, each guarded, so a full disk under the log cannot turn
         the 500 back into a dropped connection."""
-        self._answered = False
+        self._answered = self._received = False
         try:
             super().handle_one_request()
         except Exception as e:  # noqa: BLE001 - the named boundary
             self.close_connection = True
+            if not self._received and isinstance(e, OSError):
+                return  # the client left before a whole request arrived: none has failed
             answered = self._answered
             if not answered:
                 self._headers_buffer = []  # drop a status line a handler queued, then died

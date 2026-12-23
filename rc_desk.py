@@ -2,8 +2,8 @@
 
 A resuming remote session would be a second client on the thread a desk session already
 holds, which is why the same scan feeds both the launcher's badge and its takeover.
-Everything here is a process probe (pgrep / ps / lsof), so the badge path is TTL-cached and
-the probes tolerate a missing binary.
+Everything here is a process probe (ps / lsof), so the badge path is TTL-cached and the
+probes tolerate a missing binary.
 """
 
 import contextlib
@@ -12,7 +12,6 @@ import shutil
 import signal
 import subprocess
 import time
-from collections.abc import Iterator
 
 import rc_config as cfg
 
@@ -25,7 +24,6 @@ def _tool(name: str, *fallbacks: str) -> str:
 
 
 LSOF = _tool("lsof", "/usr/sbin/lsof", "/usr/bin/lsof")
-PGREP = _tool("pgrep", "/usr/bin/pgrep")
 PS = _tool("ps", "/bin/ps", "/usr/bin/ps")
 
 
@@ -33,19 +31,40 @@ def _run(cmd: list[str]) -> str:
     """stdout of a helper tool, tolerating a missing binary so takeover degrades
     to a no-op instead of aborting the launch it guards."""
     try:
-        return subprocess.run(cmd, capture_output=True, text=True).stdout
+        # errors=: ps lists every process, and one odd name must not raise out of /status
+        return subprocess.run(
+            cmd, capture_output=True, text=True, errors="replace"
+        ).stdout
     except OSError:
         return ""
 
 
-def _pid_cwd(pid: str) -> str | None:
-    link = f"/proc/{pid}/cwd"  # Linux: read the cwd symlink; macOS falls to lsof
-    if os.path.islink(link):
-        with contextlib.suppress(OSError):
-            return os.readlink(link)
-        return None
-    out = _run([LSOF, "-a", "-d", "cwd", "-p", pid, "-Fn"])
-    return next((ln[1:] for ln in out.splitlines() if ln.startswith("n")), None)
+def _lines(cmd: list[str]) -> list[str]:
+    """One row per process. Not splitlines(): ps escapes a newline in a session's arguments
+    but not U+2028, and a row cut there can pass for another pid's."""
+    return _run(cmd).split("\n")
+
+
+def _cwds(pids: list[str]) -> dict[str, str]:
+    """{pid: cwd} for the pids that still have one."""
+    cwds: dict[str, str] = {}
+    unread = []
+    for pid in pids:
+        link = f"/proc/{pid}/cwd"  # Linux: read the cwd symlink; macOS falls to lsof
+        if os.path.islink(link):
+            with contextlib.suppress(OSError):
+                cwds[pid] = os.readlink(link)
+        else:
+            unread.append(pid)
+    if not unread:
+        return cwds
+    owner = ""
+    for ln in _lines([LSOF, "-a", "-d", "cwd", "-p", ",".join(unread), "-Fn"]):
+        if ln.startswith("p"):  # lsof heads each process's fields with its pid
+            owner = ln[1:]
+        elif ln.startswith("n"):
+            cwds[owner] = ln[1:]
+    return cwds
 
 
 def _alive(pid: int) -> bool:
@@ -56,23 +75,43 @@ def _alive(pid: int) -> bool:
     return True
 
 
-def _claude_pids() -> Iterator[tuple[int, str, bool]]:
-    """(pid, cwd, is_rc) of every live claude — is_rc marks a remote-control server. One
-    scan feeds every consumer (the desk badge/takeover take the non-RC subset, the
-    external-RC badge/stop the RC subset), so their notion of "a claude" can't drift apart:
-    a filter fixed in one place but not another would badge sessions the ✕ can't close."""
-    for pid in _run([PGREP, "-f", "claude"]).split():
-        comm = _run([PS, "-o", "comm=", "-p", pid]).strip()
-        if os.path.basename(comm) != "claude":  # skip the launcher, tmux, grep, etc.
-            continue
-        is_rc = "remote-control" in _run([PS, "-o", "command=", "-p", pid])
-        if cwd := _pid_cwd(pid):
-            yield int(pid), cwd, is_rc
+def _claude_pids() -> list[tuple[int, str, bool | None]]:
+    """(pid, cwd, is_rc) of every live claude — is_rc marks a remote-control server, and is
+    None when ps would not say. One scan feeds every consumer (the desk badge/takeover take
+    the non-RC subset, the external-RC badge/stop the RC subset), so their notion of "a
+    claude" can't drift apart: a filter fixed in one place but not another would badge
+    sessions the ✕ can't close.
+    At most three calls however many sessions; three per pid took 165 ms for eight."""
+    me = str(os.getpid())
+    pids = []
+    for ln in _lines([PS, "-A", "-ww", "-o", "pid=", "-o", "ppid=", "-o", "comm="]):
+        match ln.split(None, 2):
+            # ppid: our own `claude auth status` probe is not a session
+            case [pid, ppid, comm] if ppid != me:
+                if os.path.basename(comm.strip()) == "claude":
+                    pids.append(pid)
+    if not pids:
+        return []
+    listed = _lines([PS, "-ww", "-o", "pid=", "-o", "command=", "-p", ",".join(pids)])
+    is_rc = {
+        row[0]: "remote-control" in row[1]
+        for ln in listed
+        if len(row := ln.split(None, 1)) == 2
+    }
+    cwds = _cwds(pids)
+    return [(int(pid), cwds[pid], is_rc.get(pid)) for pid in pids if pid in cwds]
+
+
+# The scan behind both badges, cached so the 5s /status poll doesn't fork ps/lsof per viewer
+# per tick; .invalidate() makes a just-closed session drop off the next poll. The pids a ✕
+# kills never come from here: _sessions() scans afresh.
+live_claudes = cfg.ttl_cached(lambda: cfg.DESK_TTL)(_claude_pids)
 
 
 def _sessions(proj: str, rc: bool) -> list[int]:
     """Live claude pids rooted in proj of the desk (rc=False) or remote-control (rc=True)
-    kind. Scoped by cwd, so another project's sessions are never touched."""
+    kind. Scoped by cwd, so another project's sessions are never touched; one of unknown
+    kind is in neither list, because these are the pids a ✕ signals."""
     root = cfg.project_dir(proj)
     return [
         pid
@@ -102,7 +141,7 @@ def _rel_project(rel: str) -> str:
     return parts[0]
 
 
-def _scan(rc: bool) -> list[str]:
+def _badged(rc: bool) -> list[str]:
     """Projects with a live desk (rc=False) or remote-control (rc=True) claude rooted in
     them, keyed as projects() shapes names. Current Claude Code auto-pairs interactive desk
     sessions with the phone, and an RC session started in a terminal is phone-drivable too —
@@ -110,8 +149,9 @@ def _scan(rc: bool) -> list[str]:
     added = [(rp + os.sep, label) for label, rp in cfg.extra_roots().items()]
     parent = cfg.PARENT + os.sep
     out = set()
-    for _, cwd, is_rc in _claude_pids():
-        if is_rc is not rc:
+    for _, cwd, is_rc in live_claudes():
+        # unknown kind shows as desk: hiding it would let a launch start a second session
+        if bool(is_rc) is not rc:
             continue
         for pre, label in added:
             if cwd.startswith(pre):
@@ -123,10 +163,12 @@ def _scan(rc: bool) -> list[str]:
     return sorted(out)
 
 
-# cached so the 5s /status poll doesn't fork pgrep/ps/lsof per viewer per tick;
-# .invalidate() makes a just-closed session drop off the next poll.
-desk_projects = cfg.ttl_cached(lambda: cfg.DESK_TTL)(lambda: _scan(rc=False))
-rc_projects = cfg.ttl_cached(lambda: cfg.DESK_TTL)(lambda: _scan(rc=True))
+def desk_projects() -> list[str]:
+    return _badged(rc=False)
+
+
+def rc_projects() -> list[str]:
+    return _badged(rc=True)
 
 
 def _kill_pids(pids: list[int]) -> list[int]:

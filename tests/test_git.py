@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import rc_config
 import rc_git
@@ -76,7 +77,7 @@ class GitStateTest(unittest.TestCase):
         fake = Path(self.tmp, "git")
         fake.write_text("#!/bin/sh\nprintf '# branch.head \\377bad\\n'\n")
         fake.chmod(0o755)
-        self._proj("odd")
+        Path(self._proj("odd"), ".git").mkdir()
         rc_config.GIT = str(fake)
         self.assertEqual(rc_git._git_state("odd")["b"], "\ufffdbad")
 
@@ -110,6 +111,38 @@ class GitStateTest(unittest.TestCase):
         got = rc_git.git_states()
         self.assertIn("repo", got)  # a repo -> present with branch/dirty
         self.assertNotIn("plain", got)  # non-repo -> dropped
+
+    def test_a_directory_outside_any_repo_never_forks_git(self):
+        # about half of ~/projects is not a repo, and each one cost a git process per poll
+        self._proj("plain")
+        with mock.patch.object(subprocess, "run") as run:
+            self.assertEqual(rc_git.git_states(), {})
+        run.assert_not_called()
+
+    def test_a_git_directory_that_is_not_a_repo_has_no_badge(self):
+        os.mkdir(os.path.join(self._proj("broken"), ".git"))
+        self.assertIsNone(rc_git._git_state("broken"))
+
+    def test_a_symlink_loop_has_no_badge_and_does_not_raise(self):
+        # Path.resolve() raises RuntimeError on it before Python 3.13
+        loop = os.path.join(rc_config.PARENT, "loop")
+        os.symlink(loop, loop)
+        self.assertIsNone(rc_git._git_state("loop"))
+
+    @unittest.skipIf(os.geteuid() == 0, "root can read any directory")
+    def test_a_directory_we_cannot_read_has_no_badge_and_does_not_raise(self):
+        # Path.exists() raises on it before Python 3.14, which was a 500 for every project
+        path = self._proj("locked")
+        os.chmod(path, 0)
+        self.addCleanup(os.chmod, path, 0o700)
+        self.assertEqual(rc_git.git_states(), {})
+
+    def test_a_project_inside_a_repo_keeps_its_badge(self):
+        # git finds a repo by walking up, so the no-repo shortcut has to as well
+        repo = self._git_repo("mono", branch="trunk")
+        os.makedirs(os.path.join(repo, "sub"))
+        rc_config.PARENT = repo
+        self.assertEqual(rc_git._git_state("sub")["b"], "trunk")
 
     def test_git_cache_expires_after_ttl(self):
         repo = self._git_repo("repo")

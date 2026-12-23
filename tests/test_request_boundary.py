@@ -6,9 +6,12 @@ import errno
 import io
 import os
 import socket
+import struct
 import tempfile
+import threading
 import time
 import unittest
+from http.server import BaseHTTPRequestHandler
 from unittest import mock
 
 import rc_config
@@ -99,6 +102,74 @@ class RequestBoundary(ServerCase):
         with mock.patch.object(rc_launcher.Handler, "_json", cut):
             self._raw(b"GET /version HTTP/1.1\r\nHost: x\r\n\r\n")
         self.assertEqual(seen, [])
+
+    def _reset_after(self, request: bytes) -> tuple[list, str]:
+        """Send request, read any reply, then drop the connection with a RST; returns what
+        the server logged and what it wrote to stderr by the time it let go."""
+        seen, err, done = [], io.StringIO(), threading.Event()
+        rc_config.log_event = lambda *a: seen.append(a)
+        finish = rc_launcher.Handler.finish
+
+        def finished(handler):
+            try:
+                finish(handler)
+            finally:
+                done.set()
+
+        with (
+            mock.patch.object(rc_launcher.Handler, "finish", finished),
+            contextlib.redirect_stderr(err),
+        ):
+            s = socket.create_connection(("127.0.0.1", self.port), timeout=3)
+            if request:
+                s.sendall(request)
+                s.recv(4096)
+            else:
+                time.sleep(0.1)  # let the server start waiting for a request
+            s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+            s.close()
+            self.assertTrue(done.wait(3))
+        return seen, err.getvalue()
+
+    def test_a_phone_that_drops_an_idle_connection_is_not_a_failed_request(self):
+        # logged as "GET /status 500" with a traceback, though every request was answered;
+        # with no request yet, send_error itself then raised for want of a requestline
+        for request in (b"GET /version HTTP/1.1\r\nHost: x\r\n\r\n", b""):
+            with self.subTest(request=request):
+                self.assertEqual(self._reset_after(request), ([], ""))
+
+    def test_a_fault_of_ours_before_the_request_is_parsed_is_still_reported(self):
+        seen = []
+        rc_config.log_event = lambda *a: seen.append(a)
+        parse = BaseHTTPRequestHandler.parse_request
+
+        def broken(handler):
+            parse(handler)
+            raise RuntimeError
+
+        with (
+            mock.patch.object(BaseHTTPRequestHandler, "parse_request", broken),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            status = self._raw(b"GET /version HTTP/1.1\r\nHost: x\r\n\r\n")
+            _until(lambda: seen)
+        self.assertEqual(status.split()[1], b"500")
+        self.assertEqual(seen, [("http", "GET /version", "500 RuntimeError")])
+
+    def test_replies_are_not_held_back_for_the_clients_ack(self):
+        # headers and body are two writes; with Nagle on, the second waited about 41 ms for
+        # the client's delayed ACK on every reused connection
+        seen = []
+
+        def version(handler, payload):
+            seen.append(
+                handler.connection.getsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY)
+            )
+            handler._send(200, b"{}")
+
+        with mock.patch.object(rc_launcher.Handler, "_json", version):
+            self.req("GET", "/version")
+        self.assertTrue(seen[0])
 
     def test_the_audit_line_names_the_path_and_nothing_else(self):
         seen = []

@@ -10,6 +10,7 @@ import os
 import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import rc_config as cfg
 
@@ -36,6 +37,12 @@ def _git_state(proj: str) -> dict | None:
     One `git status --porcelain=v2 --branch` yields both: the '# branch.head' header names the
     branch; any non-'#' line (a tracked change or an untracked file) means the tree is dirty."""
     path = cfg.project_dir(proj)
+    # Skip the fork when neither this directory nor a parent has a .git, which is where git
+    # itself would look: about half of ~/projects is not a repo. os.path, because the
+    # Path methods raise on an unreadable directory or a symlink loop before 3.14
+    here = Path(os.path.realpath(path))
+    if not any(os.path.exists(d / ".git") for d in (here, *here.parents)):
+        return None
     try:
         out = _git(
             path, "status", "--porcelain=v2", "--branch", timeout=cfg.GIT_STATUS_TIMEOUT
