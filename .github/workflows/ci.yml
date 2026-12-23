@@ -35,3 +35,33 @@ jobs:
       - name: JS upload-policy tests
         # quoted glob: node expands it itself; bare directory args were dropped in newer node
         run: node --test 'tests/js/*.test.cjs'
+
+  go:
+    # The Go server must pass the same HTTP contract as the Python one (api/current.yaml).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - run: pip install tzdata openapi-spec-validator
+      - run: sudo apt-get update && sudo apt-get install -y tmux
+      - name: Format, vet, unit tests
+        working-directory: go
+        run: |
+          test -z "$(gofmt -l .)"
+          go vet ./...
+          go test ./...
+          go build -o "$RUNNER_TEMP/rcgo" .
+      - name: Generated assets are current
+        run: |
+          python3 go/gen_assets.py
+          python3 go/gen_page_asset.py --check
+          git diff --exit-code go/assets
+      - name: Contract tests against the Go server
+        env:
+          RC_CONTRACT_CMD: ${{ runner.temp }}/rcgo
+        run: python3 -m unittest tests.contract.test_current
