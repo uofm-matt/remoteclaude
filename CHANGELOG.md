@@ -2,6 +2,10 @@
 
 Human-facing chronological record; newest first. One entry per change — what and why.
 
+## 2026-12-23
+
+- `/addroot` refuses any directory that overlaps the file share (the share itself, a folder inside it, or a parent of it). Why: the share is writable with the token, so a root inside it listed uploaded folders as projects, and the status poll runs `git` in each project. A `.git/config` uploaded there could therefore run a command. The check compares file identity, so a differently cased path on the Mac's case-insensitive disk is caught too (the same gap existed for the projects folder). Found while testing the contract suite; the real share held no `.git` folder and no extra roots, so nothing was exposed.
+
 ## 2026-12-22
 
 - 2026-12-22: `api/` holds the launcher's HTTP contract, and `tests/contract` holds a running
