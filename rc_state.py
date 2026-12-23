@@ -7,6 +7,7 @@ hook's event map simply fell out of the launcher's rank filter with no error.
 """
 
 import json
+import math
 import os
 import time
 from pathlib import Path
@@ -32,11 +33,23 @@ EVENT_STATE = MappingProxyType(
 )
 
 
+def _live(d: dict, now: float) -> bool:
+    """A known state with a finite timestamp inside STATE_TTL. Anything else a file can hold
+    (a list for the state, a string or an enormous number for ts) is not live, never raised."""
+    state, ts = d.get("state"), d.get("ts", 0)
+    if not (isinstance(state, str) and state in RANK and isinstance(ts, int | float)):
+        return False
+    try:
+        return math.isfinite(ts) and now - ts <= STATE_TTL
+    except OverflowError:  # an integer too large for a float
+        return False
+
+
 def valid_states(state_dir: Path, now: float | None = None) -> list[dict]:
     """State files in state_dir that parse, are fresh (within STATE_TTL), and carry a known
     state — the single read filter behind the launcher's session_states() and rc_status's
-    live(), so the on-disk schema and the staleness rule live in one place, not two. A corrupt
-    or unreadable file is skipped, never raised (rc_status runs in the zsh RPROMPT). state_dir
+    live(), so the on-disk schema and the staleness rule live in one place, not two. A corrupt,
+    wrongly shaped or unreadable file is skipped, never raised (rc_status runs in the zsh RPROMPT). state_dir
     is a parameter because each caller redirects its own STATE_DIR (tests, and the env override
     resolved at import in each module)."""
     now = time.time() if now is None else now
@@ -44,8 +57,8 @@ def valid_states(state_dir: Path, now: float | None = None) -> list[dict]:
     for f in state_dir.glob("*.json"):
         try:
             d = json.loads(f.read_text())
-        except (json.JSONDecodeError, OSError):
+        except (ValueError, OSError):  # not JSON, not UTF-8, or an absurdly long number
             continue
-        if d.get("state") in RANK and now - d.get("ts", 0) <= STATE_TTL:
+        if isinstance(d, dict) and _live(d, now):
             out.append(d)
     return out
