@@ -11,6 +11,7 @@ from unittest import mock
 
 import rc_config
 import rc_sessions
+import rc_share
 from tests._harness import TOKEN, ServerCase
 
 CSP = "sandbox allow-scripts"
@@ -132,3 +133,31 @@ class Names(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             rc_config.log_event("create", "a\u0085b\u009bc", "ok")
         self.assertNotRegex(out.getvalue(), "[\u0080-\u009f]")
+
+
+class ShortFile(ServerCase):
+    def test_a_file_shorter_than_promised_closes_the_connection(self):
+        self.req("PUT", "/files/a.txt", body=b"hello")
+        ask = (
+            f"GET /files/a.txt HTTP/1.1\r\nHost: x\r\nCookie: rc_token={TOKEN}\r\n\r\n"
+        )
+        with mock.patch.object(rc_share, "send_exact", return_value=False):
+            with socket.create_connection(("127.0.0.1", self.port), timeout=2) as s:
+                s.sendall(ask.encode())
+                data = b""
+                while chunk := s.recv(4096):  # b"" only once the server closes
+                    data += chunk
+        self.assertIn(b"Content-Length: 5", data)
+
+
+class SendExact(unittest.TestCase):
+    def test_sends_the_promised_length_whatever_the_file_does(self):
+        for have, promised, sent, whole in (
+            (10, 10, 10, True),
+            (15, 10, 10, True),  # the file grew after its size was taken
+            (4, 10, 4, False),  # the file shrank: the caller must close the connection
+        ):
+            with self.subTest(have=have):
+                out = io.BytesIO()
+                got = rc_share.send_exact(io.BytesIO(b"x" * have), out, promised)
+                self.assertEqual((len(out.getvalue()), got), (sent, whole))

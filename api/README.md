@@ -99,14 +99,12 @@ before the app.
 ## Building it
 
 1. The shared code first has to keep promises v1 makes and today's code does not:
-   - One bad state file must not fail the whole status, and a slow login check must not hold
-     it up.
-   - A file is opened first, its size taken from the open file, exactly that many bytes sent,
-     and the connection closed if it ends short. A file that grows today is sent longer than
-     its Content-Length.
-   - Launches and stops of one project take turns, under one lock in the shared code. Two
-     launches at once today give one `launched` and one "tmux new-session failed". `starting`
-     in the status needs the same record of launches in flight.
+   - A slow login check must not hold up the status (still open; a cold check can take 15 s).
+   - Done 2026-12-23: one bad state file, or a login answer that is not a JSON object, no
+     longer fails the status; a file is opened first, its size taken from the open file,
+     exactly that many bytes sent, and the connection closed if it ends short; launches of one
+     project take turns under one lock, so a second tap gets `already`. Still open: stops
+     taking turns too, and `starting` in the status needs a record of launches in flight.
    - Delete in a folder that cannot be written answers 403, not a 500.
    - Names ending in `.rcpart` are refused in every letter case, and partials do not pile up.
      A partial for one path is replaced by the next one, and old ones are dropped.

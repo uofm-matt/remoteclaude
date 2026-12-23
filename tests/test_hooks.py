@@ -323,11 +323,38 @@ class HealthcheckTest(unittest.TestCase):
         # the shared probe both the launcher badge and the watchdog now use
         self._claude('{"loggedIn": true, "email": "me@x"}')
         self.assertEqual(rc_claude.auth_status(), ("ok", "me@x"))
+        self._claude('{"loggedIn": true, "email": null}')
+        self.assertEqual(rc_claude.auth_status(), ("ok", ""))
         self._claude('{"loggedIn": false}')
         self.assertEqual(rc_claude.auth_status(), ("loggedout", ""))
         self._claude("not json")
         # JSONDecodeError -> unknown
         self.assertEqual(rc_claude.auth_status()[0], "unknown")
+        for odd in ("[]", '"x"', "null", "3"):  # valid JSON that is not an object
+            self._claude(odd)
+            self.assertEqual(rc_claude.auth_status()[0], "unknown", odd)
+
+    def test_valid_states_skips_a_file_of_the_wrong_shape(self):
+        d = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, d)
+        good = {"project": "p", "state": "idle", "ts": time.time()}
+        for i, text in enumerate(
+            [
+                "[]",
+                '"s"',
+                "null",
+                '{"state": "idle", "ts": "never"}',
+                '{"state": "idle", "ts": null}',
+                '{"state": ["idle"], "ts": 1}',
+                '{"state": "idle", "ts": Infinity}',
+                '{"state": "idle", "ts": ' + "9" * 400 + "}",
+                '{"state": "idle", "ts": ' + "9" * 5000 + "}",
+                json.dumps(good),
+            ]
+        ):
+            (d / f"{i}.json").write_text(text)
+        (d / "bytes.json").write_bytes(b"\xff\xfe")
+        self.assertEqual(rc_state.valid_states(d), [good])
 
     def test_notify_uses_desktop_path(self):
         keep(self, (rc_healthcheck.platform, "system"))
