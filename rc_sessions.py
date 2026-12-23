@@ -5,9 +5,8 @@ decide resume-vs-fresh, spawn into tmux and prove the session came up, and repor
 live. Everything that talks to a process goes through the leaf modules (rc_tmux, rc_desk,
 rc_git), so this file is the policy and they are the mechanics.
 
-`launch()` is deliberately one long function: its steps share the decisions they make
-(resuming, env_opts, the fresh-relaunch fallback) and splitting them would only hide the
-order they must happen in.
+`launch()` is deliberately one long function: its steps share their decisions (resuming,
+env_opts, the fresh-relaunch fallback) in an order that must hold, one project at a time.
 """
 
 import contextlib
@@ -322,6 +321,7 @@ def live_kind(proj: str) -> str | None:
     return "extrc" if proj in rc_desk.rc_projects() else None
 
 
+@rc_tmux.one_at_a_time
 def launch(proj: str, model: str | None = None) -> tuple[str, str | None]:
     """Idempotent: a project never gets a second session. If one is already live in any form
     (tmux/external RC/desk), return ("already", kind) and start nothing — use it, or /stop

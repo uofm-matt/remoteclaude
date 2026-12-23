@@ -27,4 +27,6 @@ def auth_status(timeout: float = 15) -> tuple[str, str]:
         d = json.loads(out)
     except (json.JSONDecodeError, subprocess.SubprocessError, OSError) as err:
         return "unknown", str(err)
-    return ("ok", d.get("email", "")) if d.get("loggedIn") else ("loggedout", "")
+    if not isinstance(d, dict):
+        return "unknown", "unexpected output from claude auth status"
+    return ("ok", d.get("email") or "") if d.get("loggedIn") else ("loggedout", "")

@@ -74,6 +74,17 @@ def file_headers(ctype: str) -> list[tuple[str, str]]:
     return headers
 
 
+def send_exact(src, dst, size: int) -> bool:
+    """Copy exactly `size` bytes from src to dst, however the file changed since its size
+    was read. False if src ended early, so the caller must close the connection: the
+    Content-Length it promised cannot be met."""
+    left = size
+    while left and (chunk := src.read(min(left, 65536))):
+        dst.write(chunk)
+        left -= len(chunk)
+    return left == 0
+
+
 def open_temp(tmp: str):
     """The upload temp, read-write, created if missing. O_NOFOLLOW refuses a symlink even
     if one appears after part_paths() looked; the caller seeks and truncates it."""

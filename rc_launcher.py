@@ -19,7 +19,6 @@ import hmac
 import json
 import mimetypes
 import os
-import shutil
 import socket
 import sys
 import threading
@@ -283,23 +282,28 @@ class Handler(rc_http.SafeHandler):
         return self._send(404, b"not found")
 
     def _stream_file(self, target: str):
-        ctype = mimetypes.guess_type(target)[0] or "application/octet-stream"
-        self.send_response(200)
-        self.send_header("Content-Type", ctype)
-        self.send_header("Content-Length", str(os.path.getsize(target)))
-        self.send_header(
-            "Content-Disposition",
-            f"inline; filename*=UTF-8''{quote(os.path.basename(target))}",
-        )
-        self.send_header("Cache-Control", "no-store")
-        for name, value in rc_share.file_headers(ctype):
-            self.send_header(name, value)
-        self.end_headers()
-        with (
-            contextlib.suppress(BrokenPipeError, ConnectionResetError),
-            open(target, "rb") as f,
-        ):
-            shutil.copyfileobj(f, self.wfile, 65536)
+        try:
+            f = open(target, "rb")  # noqa: SIM115 closed by the with below
+        except OSError:
+            return self._send(404, b"not found")
+        with f, contextlib.suppress(BrokenPipeError, ConnectionResetError):
+            ctype = mimetypes.guess_type(target)[0] or "application/octet-stream"
+            size = os.fstat(
+                f.fileno()
+            ).st_size  # of the open file, so it is the one sent
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(size))
+            self.send_header(
+                "Content-Disposition",
+                f"inline; filename*=UTF-8''{quote(os.path.basename(target))}",
+            )
+            self.send_header("Cache-Control", "no-store")
+            for name, value in rc_share.file_headers(ctype):
+                self.send_header(name, value)
+            self.end_headers()
+            if not rc_share.send_exact(f, self.wfile, size):
+                self.close_connection = True  # the file shrank under us
 
     def _upload(self, path: str):
         """Write or RESUME an upload into SHARE. Bytes stream into a .rcpart temp at

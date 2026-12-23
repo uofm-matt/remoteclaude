@@ -275,9 +275,9 @@ paths:
         A folder's page leaves out unfinished uploads and links that lead out of the share.
         A file is sent whole. A server may honor Range, but this one does not.
         Links are resolved first, and the type and the name in Content-Disposition go by the
-        resolved path. Known defects, not to be relied on: a file that cannot be opened is a 200
-        with a Content-Length and no body, and one that grows during the transfer is sent
-        longer than its Content-Length.
+        resolved path. A file that cannot be opened is a 404. The Content-Length is the size of
+        the file as opened, exactly that many bytes are sent, and the connection is closed if
+        the file turns out shorter.
         The type goes by the name: `.txt`, `.html`, `.svg`, `.png`, `.jpg`, `.pdf` and `.json` get
         their usual one, and an unknown extension `application/octet-stream`. Others depend on the
         computer's own table.

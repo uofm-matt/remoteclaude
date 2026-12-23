@@ -304,6 +304,15 @@ class RouteTest(ServerCase):
                 got = json.loads(self.req("GET", f"/addroot?path={path}")[2])
                 self.assertEqual(got["status"], "badpath")
 
+    def test_a_file_that_cannot_be_opened_is_not_found_not_an_empty_200(self):
+        path = os.path.join(rc_config.SHARE, "locked.txt")
+        Path(path).write_text("secret")
+        os.chmod(path, 0)
+        self.addCleanup(os.chmod, path, 0o600)
+        if os.access(path, os.R_OK):
+            self.skipTest("running as a user that ignores file modes")
+        self.assertEqual(self.req("GET", "/files/locked.txt")[0], 404)
+
     def test_version_route_is_unauthenticated_and_returns_the_stamp(self):
         # the watchdog liveness probe hits this with no token; moving it below _authed would
         # 403 and break the probe, so pin that a token-less GET gets 200 + the build stamp

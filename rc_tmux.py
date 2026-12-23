@@ -11,9 +11,11 @@ Deliberately a cheap leaf — no rc_config import, no token read, no gethostname
 runs this on every desk `claude`.
 """
 
+import functools
 import os
 import shutil
 import subprocess
+import threading
 import time
 
 # RC_TMUX_BIN wins, then whatever is on PATH (the desk case), then Homebrew's path: the
@@ -83,3 +85,22 @@ def graceful_stop(sess: str, wait: float = 5.0) -> bool:
     if has_session(sess):
         tmux("kill-session", "-t", f"={sess}")
     return not has_session(sess)
+
+
+_locks: dict[str, threading.Lock] = {}
+_locks_guard = threading.Lock()
+
+
+def one_at_a_time(fn):
+    """Serialize calls that share a first argument (the project): a second launch tap that
+    arrives while the first is still starting waits, then finds the session alive and
+    answers "already" instead of racing tmux new-session. The project is passed positionally."""
+
+    @functools.wraps(fn)
+    def run(proj, *args, **kwargs):
+        with _locks_guard:
+            lock = _locks.setdefault(proj, threading.Lock())
+        with lock:
+            return fn(proj, *args, **kwargs)
+
+    return run

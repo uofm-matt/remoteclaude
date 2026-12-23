@@ -7,6 +7,8 @@ import json
 import os
 import re
 import subprocess
+import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -16,7 +18,7 @@ import rc_sessions
 import rc_settings
 import rc_tmux
 
-from tests._harness import MockedToolsCase, desk, env, proc, spawn_ok
+from tests._harness import MockedToolsCase, desk, env, keep, proc, spawn_ok
 
 
 class OrchestrationTest(MockedToolsCase):
@@ -278,6 +280,29 @@ class OrchestrationTest(MockedToolsCase):
         cmds = self._cmds()
         self.assertTrue(any("remain-on-exit on" in c for c in cmds))
         self.assertTrue(any("remain-on-exit off" in c for c in cmds))
+
+    def test_two_launches_of_one_project_take_turns(self):
+        started = []
+        keep(self, (rc_sessions, "_spawn"), (rc_sessions, "live_kind"))
+
+        def slow_spawn(*args):
+            time.sleep(0.2)
+            started.append(1)
+            return None
+
+        rc_sessions._spawn = slow_spawn
+        rc_sessions.live_kind = lambda proj: "tmux" if started else None
+        rc_settings.RESUME = "off"
+        got = []
+        threads = [
+            threading.Thread(target=lambda: got.append(rc_sessions.launch("proj")))
+            for _ in range(2)
+        ]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(sorted(got), [("already", "tmux"), ("launched", None)])
 
     def test_launch_with_explicit_model_threads_it_into_the_spawn(self):
         # a per-launch model reaches the exact claude argv tmux runs, overriding the pin
