@@ -2,6 +2,27 @@
 
 Human-facing chronological record; newest first. One entry per change — what and why.
 
+- 2026-12-22: CI runs Python 3.14, not 3.13. Why: the launcher runs on 3.14, and nothing else
+  used 3.13. No older version is tested now, so a host with one needs 3.14 before the launcher
+  can move there.
+- 2026-12-21: The light/dark slider works. Why: it shipped dead on 2026-12-20. The head script
+  and the slider were both `id=theme`, so the code attached to the script. The script is now
+  `id=themejs`, and a test refuses a repeated id on either page.
+- 2026-12-21: A cold page load waits for less. Why: it ran a login check, two process scans and
+  one `git status` per project in turn, about 0.8 s. Directories outside any repo no longer fork
+  git (59 of 127). Both session badges and the launch check share one cached scan of two `ps`
+  and one `lsof`, where each badge had run up to three commands per process; what a ✕ kills is
+  still looked up afresh. Login, scan and git now run together. The scan skips the launcher's
+  own `claude auth status`, which could badge this project as a desk session.
+  A test now runs the scan against real processes, on Linux in CI as well as here.
+- 2026-12-21: Replies on a reused connection no longer wait about 41 ms. Why: headers and body
+  are separate writes, and Nagle held the second for the client's delayed ACK. TCP_NODELAY is
+  set on the listening socket, because macOS refuses it on a connection already hung up.
+- 2026-12-21: A phone that drops an idle connection is no longer logged as `/status 500` with a
+  traceback. Why: all 21 such lines since 2026-12-16 were this, and no request had failed.
+- 2026-12-21: Bigger tap areas for the header links and the ✕, and "+ root" stays on one line.
+  Why: they were as small as 35x13 px, against Android's 48. The ✕ grew only into the row's
+  edge, not toward the project name, since it closes a session without asking.
 - 2026-12-20: tests/test_install.py drops inherited `RC_*` variables from the environment it hands install.sh. Why: run from a session the launcher started (which exports `RC_CLAUDE_BIN`, `RC_SNAPSHOT` and the rest), install.sh kept those values and the rerun test failed; CI has none of them, so it only broke local runs.
 - 2026-12-20: Light/dark slider in the launcher's settings panel (Light, Auto, Dark). Why: the
   pages followed only the phone's setting, so there was no way to run the launcher dark on a

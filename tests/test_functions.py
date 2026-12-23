@@ -537,7 +537,7 @@ class FunctionTest(unittest.TestCase):
             rc_sessions: {"login_status": lambda: "ok", "session_states": lambda: {}},
             rc_tmux: {"running": lambda: set()},
             rc_git: {"git_states": lambda projs=None: {}},
-            rc_desk: {"desk_projects": lambda: []},  # else this forks real pgrep/ps
+            rc_desk: {"live_claudes": lambda: []},  # else this forks real ps/lsof
         }
         for module, funcs in stubs.items():
             for name, stub in funcs.items():

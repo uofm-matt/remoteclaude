@@ -6,11 +6,25 @@ import re
 import shutil
 import tempfile
 import unittest
+from collections import Counter
+from html.parser import HTMLParser
 
 import rc_config
 import rc_page
 import rc_share
 from rc_templates import fill
+
+
+class Ids(HTMLParser):
+    """Every id in a page's markup, in order; script bodies are not markup."""
+
+    def __init__(self, page: str) -> None:
+        super().__init__()
+        self.seen: list[str | None] = []
+        self.feed(page)
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.seen += [value for name, value in attrs if name == "id"]
 
 
 class ThemeTest(unittest.TestCase):
@@ -26,7 +40,7 @@ class ThemeTest(unittest.TestCase):
     def test_both_pages_apply_the_saved_theme_in_head_before_the_style(self):
         for name, page in (("files", self.files), ("launcher", self.launcher)):
             with self.subTest(page=name):
-                head = page.index("<script id=theme>")
+                head = page.index("<script id=themejs>")
                 self.assertIn(
                     "applyTheme(document.documentElement,loadTheme(localStorage))", page
                 )
@@ -53,6 +67,15 @@ class ThemeTest(unittest.TestCase):
             )
         )
         self.assertEqual(len(palettes), 1)
+
+    def test_no_page_uses_an_id_twice(self):
+        # the head script and the slider were both id=theme, so $('#theme') found the script
+        # and the slider did nothing
+        for name, page in (("files", self.files), ("launcher", self.launcher)):
+            with self.subTest(page=name):
+                ids = Ids(page).seen
+                self.assertGreater(len(ids), 3)
+                self.assertEqual([i for i, n in Counter(ids).items() if n > 1], [])
 
     def test_the_launcher_has_a_three_position_slider_defaulting_to_auto(self):
         self.assertIn(

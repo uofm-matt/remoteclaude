@@ -20,13 +20,13 @@ import json
 import mimetypes
 import os
 import shutil
+import socket
 import sys
 import threading
 from http.server import ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlsplit
 
 import rc_config as cfg
-import rc_desk
 import rc_http
 import rc_sessions
 import rc_settings
@@ -181,8 +181,6 @@ class Handler(rc_http.SafeHandler):
         except (OSError, ValueError) as e:  # an unreadable path, an embedded NUL
             status, reason = "failed", str(e)
         cfg.log_event("addroot", path.strip() or "-", status)
-        if status == "added":
-            rc_desk.desk_projects.invalidate()  # a new root's desk sessions must badge now
         payload = {"status": status}
         if reason:
             payload["reason"] = reason
@@ -381,6 +379,14 @@ class Handler(rc_http.SafeHandler):
 
 
 class Server(ThreadingHTTPServer):
+    def server_bind(self):
+        # No Nagle: _send writes headers and body separately, and the body waited ~41 ms for
+        # the client's delayed ACK on a reused connection. Set on the listener, which every
+        # connection inherits: the stdlib's disable_nagle_algorithm sets it per connection,
+        # and macOS refuses that once the client has hung up.
+        self.socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, True)
+        super().server_bind()
+
     def handle_error(self, request, client_address):
         # a client RST / dropped connection mid-request is normal on a lossy link (Starlink):
         # keep it out of the error log (which never rotates). Only real errors get a traceback.
