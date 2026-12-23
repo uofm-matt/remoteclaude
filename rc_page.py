@@ -9,7 +9,7 @@ PAGE = shared("""<!doctype html>
 <meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="color-scheme" content="dark light">
 <title>RC Launcher</title>
-<script id=theme>__THEMEJS__</script>
+<script id=themejs>__THEMEJS__</script>
 <style>
 __THEME__
 __BASE__
@@ -19,8 +19,10 @@ border-bottom:1px solid var(--bd);z-index:2}
 h1{margin:0;font-size:13px;letter-spacing:.4px;color:var(--mut);
 font-weight:600;text-transform:uppercase}
 .auth{font-size:11px;letter-spacing:.3px;white-space:nowrap}
-.hdr{display:flex;align-items:baseline;gap:12px}
-.fileslink{color:var(--blue);font-size:11px;text-decoration:none;letter-spacing:.3px}
+/* the padding is the 48px tap target; the equal negative margin keeps the layout as it was */
+.hdr{display:flex;align-items:baseline;gap:14px}
+.fileslink{color:var(--blue);font-size:11px;text-decoration:none;letter-spacing:.3px;
+white-space:nowrap;padding:18px 7px;margin:-18px -7px}
 .auth.ok{color:var(--accent)}
 .auth.warn{color:var(--mut)}
 .auth.bad{color:#fecaca}
@@ -77,7 +79,8 @@ white-space:nowrap;flex:0 0 auto;letter-spacing:.2px}
 .tag{color:var(--accent);font-size:12px}
 .tag.tagdesk{font-size:13px}
 .x{appearance:none;border:none;background:transparent;color:var(--mut);
-font:inherit;font-size:18px;line-height:1;padding:6px 10px;border-radius:8px;
+font:inherit;font-size:18px;line-height:1;padding:15px 24px 15px 13px;
+margin:-9px -14px -9px -3px;border-radius:8px;
 flex:0 0 auto;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .x:active{background:#2a1620;color:#f87171}
 .empty{color:var(--mut);text-align:center;padding:30px}

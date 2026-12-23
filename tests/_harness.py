@@ -1,12 +1,12 @@
 """Shared test scaffolding.
 
 proc()/desk()/respond() are the one canned answer for the mocked subprocess world — the
-tmux control calls and the pgrep/ps/lsof desk probes that six tests used to re-implement
+tmux control calls and the ps/lsof desk probes that six tests used to re-implement
 inline. restore_globals() snapshots every module attribute and stdlib singleton a test may
 reassign and restores it via addCleanup, so a mutated global can't leak into a later test
 regardless of run order; keep() is the same restore for the one-off attributes a single
 class patches. ServerCase is the loopback-server fixture the handler-level tests drive,
-and MockedToolsCase the mocked tmux/git/pgrep world the launch and takeover paths run in.
+and MockedToolsCase the mocked tmux/git/ps world the launch and takeover paths run in.
 (This file is not collected: discover only runs test*.py.)
 """
 
@@ -19,7 +19,6 @@ import threading
 import time
 import unittest
 import unittest.mock
-from itertools import pairwise
 from types import SimpleNamespace
 
 import rc_config
@@ -67,8 +66,7 @@ _STDLIB = (
 # warm entry from an earlier test would otherwise answer for a different directory.
 _CACHES = (
     rc_git.git_state,
-    rc_desk.desk_projects,
-    rc_desk.rc_projects,
+    rc_desk.live_claudes,
     rc_sessions.login_status,
 )
 
@@ -78,31 +76,34 @@ def proc(returncode=0, stdout="", stderr=""):
     return SimpleNamespace(returncode=returncode, stdout=stdout, stderr=stderr)
 
 
-def desk(cwd, comm="claude", command="claude --continue"):
-    """One live process as _desk_claude_pids() sees it: what `ps -o comm=` reports, what
-    `ps -o command=` reports, and the cwd lsof hands back. The defaults describe a plain
-    desk claude — the cases that must be FILTERED name the field that filters them."""
-    return comm, command, cwd
+def desk(cwd, comm="claude", command="claude --continue", ppid=1):
+    """One live process as the desk scan sees it: what ps reports as its comm, command and
+    parent, and the cwd lsof hands back. The defaults describe a plain desk claude — the
+    cases that must be FILTERED name the field that filters them."""
+    return SimpleNamespace(comm=comm, command=command, cwd=cwd, ppid=ppid)
+
+
+def _desk_probe(cmd, desk_procs):
+    """The scan's three calls, answered from {pid: desk(...)}: every process's comm, then the
+    command lines and the cwds of the pids it asked about. None for any other command."""
+    if "comm=" in cmd:
+        rows = (f"{pid} {d.ppid} {d.comm}\n" for pid, d in desk_procs.items())
+        return proc(stdout="".join(rows))
+    if "command=" not in cmd and "-Fn" not in cmd:
+        return None
+    pids = cmd[cmd.index("-p") + 1].split(",")
+    asked = [(pid, desk_procs[pid]) for pid in pids if pid in desk_procs]
+    if "command=" in cmd:
+        return proc(stdout="".join(f"{pid} {d.command}\n" for pid, d in asked))
+    return proc(stdout="".join(f"p{pid}\nfcwd\nn{d.cwd}\n" for pid, d in asked))
 
 
 def respond(cmd, desk_procs, responses):
-    """Answer one mocked subprocess.run. The desk-claude probes (`pgrep -f claude` and
-    the per-pid `ps -o comm=` / `ps -o command=` / `lsof -Fn`) come from desk_procs
+    """Answer one mocked subprocess.run. The desk-claude probes come from desk_procs
     {pid: desk(...)}; everything else falls through to the substring table."""
     key = " ".join(map(str, cmd))
-    if desk_procs:
-        if "pgrep" in key:
-            return proc(stdout="\n".join(desk_procs) + "\n")
-        # pairwise, not an index: `tmux capture-pane -t =rc-x -p` ends on a bare -p
-        pid = next((b for a, b in pairwise(cmd) if a == "-p"), None)
-        if pid in desk_procs:
-            comm, command, cwd = desk_procs[pid]
-            if "comm=" in key:
-                return proc(stdout=f"{comm}\n")
-            if "command=" in key:
-                return proc(stdout=f"{command}\n")
-            if "-Fn" in key:
-                return proc(stdout=f"n{cwd}\n")
+    if desk_procs and (answer := _desk_probe(cmd, desk_procs)):
+        return answer
     return next((r for pat, r in responses.items() if pat in key), proc())
 
 
@@ -194,7 +195,7 @@ class ServerCase(unittest.TestCase):
 
 
 class MockedToolsCase(unittest.TestCase):
-    """Every tmux / git / pgrep / ps / lsof call answered from a table instead of a real
+    """Every tmux / git / ps / lsof call answered from a table instead of a real
     process, with os.kill and time.sleep neutered — so launch, stop and takeover can be
     exercised without spawning or signalling anything. Set self.responses (command
     substring -> proc(...)), self.desk ({pid: desk(...)}) and self.alive (pids that
@@ -222,7 +223,7 @@ class MockedToolsCase(unittest.TestCase):
         subprocess.run = self._run
         os.kill = self._kill
         time.sleep = lambda *a: None
-        # force _pid_cwd down the (mocked) lsof path — on Linux it would read the runner's
+        # force the cwd lookup down the (mocked) lsof path — on Linux it would read the runner's
         # real /proc/<pid>/cwd and bypass the mock entirely
         os.path.islink = lambda p: False
 
@@ -238,7 +239,7 @@ class MockedToolsCase(unittest.TestCase):
     def _cmds(self) -> list[str]:
         return [" ".join(map(str, c)) for c in self.calls]
 
-    def _pgreps(self) -> int:
-        """How many desk scans have actually forked pgrep — the observable the TTL cache
+    def _scans(self) -> int:
+        """How many desk scans have actually forked ps — the observable the TTL cache
         tests assert on."""
-        return len([c for c in self._cmds() if "pgrep" in c])
+        return len([c for c in self._cmds() if "comm=" in c])

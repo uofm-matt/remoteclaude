@@ -18,6 +18,7 @@ import re
 import subprocess
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import MappingProxyType
 
@@ -56,19 +57,22 @@ def status_payload() -> dict:
     login still works, each session's turn state, and the desk sessions the tmux dots
     can't see, plus each repo's branch/dirty so the badges follow a remote turn instead
     of freezing at page load. /status and page() both read it here so they can't drift.
-    Git is the expensive key — one `git status` per repo — and the per-project TTL cache
-    (cfg.GIT_TTL) bounds it to one fork per repo per window while a viewer is open."""
+    The login probe, the desk scan and git (one fork per repo) run together, so a cold load
+    waits for the slowest; TTL caches bound how often each one forks."""
     projs = cfg.projects()
     running = rc_tmux.running()
+    with ThreadPoolExecutor(max_workers=2) as ex:
+        login, desk = ex.submit(login_status), ex.submit(rc_desk.desk_projects)
+        git = rc_git.git_states(projs)
     return {
         "projects": projs,
         "running": sorted(running),
-        "login": login_status(),
+        "login": login.result(),
         "states": session_states(),
-        "desk": rc_desk.desk_projects(),
+        "desk": desk.result(),
         # external RC started outside the launcher, minus any shown as a launcher tmux session
         "extrc": sorted(set(rc_desk.rc_projects()) - running),
-        "git": rc_git.git_states(projs),
+        "git": git,
         "roots": cfg.extra_roots(),
         "model": rc_settings.MODEL,  # the model every launch is pinned to (not per-session)
         # fork only takes effect on a same-dir resume, so report it OFF while worktree is on
@@ -308,17 +312,14 @@ def _session_env(sess: str, proj: str) -> list[str]:
 
 def live_kind(proj: str) -> str | None:
     """Which live session proj already has ("tmux"|"extrc"|"desk") or None, matched by cwd.
-    tmux is a live check; the desk/RC scans are force-freshed so a just-died one can't block."""
+    tmux is a live check; the desk/RC scan is force-freshed so a just-died one can't block."""
     if rc_tmux.has_session(rc_tmux.session_name(proj)):
         return "tmux"
-    rc_desk.rc_projects.invalidate()
-    rc_desk.desk_projects.invalidate()
+    rc_desk.live_claudes.invalidate()
     # desk before extrc to match the picker badge (desk beats ext) so kind agrees with the ✕
     if proj in rc_desk.desk_projects():
         return "desk"
-    if proj in rc_desk.rc_projects():
-        return "extrc"
-    return None
+    return "extrc" if proj in rc_desk.rc_projects() else None
 
 
 def launch(proj: str, model: str | None = None) -> tuple[str, str | None]:
@@ -356,20 +357,19 @@ def stop(proj: str) -> tuple[str, str | None]:
     sess = rc_tmux.session_name(proj)
     if rc_tmux.has_session(sess):
         if rc_tmux.graceful_stop(sess, wait=cfg.STOP_WAIT):
-            rc_desk.rc_projects.invalidate()  # the tmux RC claude is gone; drop it from extrc
+            rc_desk.live_claudes.invalidate()  # else its cached scan now badges as extrc
             return "stopped", None
         return "failed", "still alive after SIGINT and kill-session"
-    return _pid_stop(proj, rc_desk.close_remote, "stopext", rc_desk.rc_projects)
+    return _pid_stop(proj, rc_desk.close_remote, "stopext")
 
 
-def _pid_stop(proj, close, event, cache) -> tuple[str, str | None]:
+def _pid_stop(proj, close, event) -> tuple[str, str | None]:
     """Shared body of the pid-killing ✕s: SIGTERM/wait/SIGKILL via `close`, log, then drop
-    `cache` so the badge reflects the change next poll. claude flushes its transcript and
-    deregisters on the way out, so the thread stays resumable (desk claude or a tap reopen)."""
+    the cached scan. claude flushes its transcript on the way out, so the thread resumes."""
     pids = close(proj)
     if pids:
         cfg.log_event(event, proj, ",".join(map(str, pids)))
-    cache.invalidate()
+    rc_desk.live_claudes.invalidate()
     return ("stopped" if pids else "idle"), None
 
 
@@ -377,7 +377,7 @@ def desk_stop(proj: str) -> tuple[str, str | None]:
     """✕ on a desk-badged row: close the project's auto-paired desk claude. Kept separate
     from stop() on purpose — reaping a desk claude (the user's own desktop session) stays an
     explicit action, never something a plain /stop falls into."""
-    return _pid_stop(proj, rc_desk.takeover, "stopdesk", rc_desk.desk_projects)
+    return _pid_stop(proj, rc_desk.takeover, "stopdesk")
 
 
 def create(proj: str) -> tuple[str, str | None]:

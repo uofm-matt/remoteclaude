@@ -211,9 +211,9 @@ persists them to `~/.config/rc-launcher/settings.json` (`RC_LAUNCHER_SETTINGS_FI
 
 Resume applies to `same-dir` spawn (the default); `RC_SPAWN=worktree`/`session` always
 launch fresh, since those modes are isolated by design. The liveness check and the
-desk/external ✕ use `pgrep`/`ps`/`lsof` and are verified on macOS; on Linux they read
-`/proc/<pid>/cwd` and should behave the same, but have not been exercised there — treat
-Linux detection as untested, not as off.
+desk/external ✕ use `ps`/`lsof` and are verified on macOS. On Linux they read
+`/proc/<pid>/cwd` instead of `lsof`; `RealScanTest` runs that scan in CI, and the desk ✕ was
+checked once by hand in a container (2026-12-21). The external ✕ has not been tried there.
 
 Caveat: the launcher refuses to start a second session, but it cannot stop a desk claude
 you open by hand afterwards on a project the phone already holds. The opt-in desk-side

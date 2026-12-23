@@ -200,6 +200,19 @@ class OrchestrationTest(MockedToolsCase):
         }
         self.assertEqual(rc_sessions.launch("proj"), ("already", "desk"))
 
+    def test_a_launch_tap_scans_once_for_both_kinds(self):
+        self.responses = spawn_ok()
+        self.desk = {"222": desk("/somewhere/else")}
+        self.assertEqual(rc_sessions.launch("proj"), ("launched", None))
+        self.assertEqual(self._scans(), 1)
+
+    def test_a_ps_that_fails_mid_scan_does_not_allow_a_second_session(self):
+        self.responses = spawn_ok()
+        self.desk = {"111": desk(os.path.join(rc_config.PARENT, "proj"))}
+        run = subprocess.run
+        subprocess.run = lambda cmd, **kw: proc() if "command=" in cmd else run(cmd)
+        self.assertEqual(rc_sessions.launch("proj"), ("already", "desk"))
+
     def test_launch_freshness_a_stale_cache_does_not_refuse(self):
         # live_kind force-freshes the desk/RC scan, so a session that died within the poll
         # window can't linger in the cache and block a real launch with a spurious "already"
