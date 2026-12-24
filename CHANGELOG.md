@@ -4,6 +4,7 @@ Human-facing chronological record; newest first. One entry per change — what a
 
 ## 2026-12-24
 
+- Model handling moves to the current models, in both servers: the default pin `RC_MODEL` is `claude-sonnet-5-6`, and `sonnet`, `opus`, `haiku`, `fable` now pin exact IDs (`claude-sonnet-5-6`, `claude-opus-5-6`, `claude-haiku-5-5`, `claude-fable-5-2`) instead of passing the bare name to the claude CLI. Why: the CLI's own alias still gave Sonnet 5.5 after 5.6 shipped, so `model=sonnet` launched the old model. Each ID was checked with `claude -p --model <id>` (modelUsage named the same ID). `sonnet55`, `sonnet5`, `opus55`, `opus5`, `haiku45` and `fable51` still work. The phone picker (and its Go copy) now lists Sonnet 5.6 (default), Sonnet 5.5, Opus 5.6, Opus 5.5, Haiku 5.5 and Fable 5.2. README and RUNBOOK updated; tests follow the new IDs. The running launcher needs a restart to pick this up.
 - v1 draft drops `/roots` and `external` as a stop kind (`api/v1.yaml`, `api/README.md` decisions 7 and 8). Why: `/roots` let a token holder probe any readable directory and nothing removes a root; stopping `external` kills a process found by scan, and a reused process id could be killed. Sessions of kind `external` are still listed.
 
 ## 2026-12-23

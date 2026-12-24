@@ -20,19 +20,19 @@ RESUME = os.environ.get("RC_RESUME", "continue")  # continue | fork | off
 # Pinned model for every launched session, passed as --model on fresh AND resume launches.
 # Resume otherwise keeps the thread's last model (verified 2026-09-19: `--continue --model X`
 # overrides it), so without this a resumed thread silently drifts off the pinned model.
-# Sonnet 5.5 since 2026-09-30 (same $2/$10 price and 1M window as Sonnet 5).
-MODEL = os.environ.get("RC_MODEL", "claude-sonnet-5-5")
-# The models a /launch?model= request may pick. The bare family names (sonnet, opus, haiku,
-# fable) go to the claude CLI as-is, so the CLI's own alias picks the newest model in that
-# family and nothing here needs bumping (verified 2026-11-15 from modelUsage of real calls:
-# sonnet and opus -> 5.5, haiku -> claude-haiku-5-5, fable -> claude-fable-5-2). The
-# numbered aliases pin an exact ID, so each family keeps its previous model reachable. Only
-# these values ever reach the claude argv (a request value is never passed through as text).
+# Sonnet 5.6 since 2026-12-24 (5.5 from 2026-09-30).
+MODEL = os.environ.get("RC_MODEL", "claude-sonnet-5-6")
+# The models a /launch?model= request may pick. The family names (sonnet, opus, haiku, fable)
+# pin the current model of each family by exact ID. They used to go to the claude CLI as bare
+# names, but the CLI's own alias lagged a release behind (2026-12-24: `sonnet` still gave 5.5
+# after 5.6 shipped), so they are bumped here by hand. The numbered aliases keep each previous
+# model reachable. Only these values ever reach the claude argv (a request value is never
+# passed through as text).
 MODEL_ALIASES = {
-    "sonnet": "sonnet",
-    "opus": "opus",
-    "haiku": "haiku",
-    "fable": "fable",
+    "sonnet": "claude-sonnet-5-6",
+    "opus": "claude-opus-5-6",
+    "haiku": "claude-haiku-5-5",
+    "fable": "claude-fable-5-2",
     "sonnet55": "claude-sonnet-5-5",
     "sonnet5": "claude-sonnet-5",
     "opus55": "claude-opus-5-5",

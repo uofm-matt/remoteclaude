@@ -12,13 +12,12 @@ import (
 )
 
 // modelAliases are the names a /launch?model= request may pick. The bare family names go to
-// the claude CLI as they are, so its own alias picks the newest model of that family; the
-// numbered ones pin an exact ID. Only these values ever reach the claude argv.
+// the newest model of that family by exact ID; the numbered ones keep the previous models. Only these values ever reach the claude argv.
 var modelAliases = map[string]string{
-	"sonnet":   "sonnet",
-	"opus":     "opus",
-	"haiku":    "haiku",
-	"fable":    "fable",
+	"sonnet":   "claude-sonnet-5-6",
+	"opus":     "claude-opus-5-6",
+	"haiku":    "claude-haiku-5-5",
+	"fable":    "claude-fable-5-2",
 	"sonnet55": "claude-sonnet-5-5",
 	"sonnet5":  "claude-sonnet-5",
 	"opus55":   "claude-opus-5-5",
@@ -33,7 +32,7 @@ func (s *Server) model() string {
 	if v, ok := os.LookupEnv("RC_MODEL"); ok {
 		return v
 	}
-	return "claude-sonnet-5-5"
+	return "claude-sonnet-5-6"
 }
 
 // resolveModel maps a ?model= value to the allowlisted value for --model. Empty is the pin.

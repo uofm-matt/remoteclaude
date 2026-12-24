@@ -142,8 +142,8 @@ class RouteTest(ServerCase):
         # keys literal, so this goes red if __MODEL__ were dropped from page()'s fill dict)
         self.assertNotIn(b"__MODEL__", body)
         self.assertIn(f"pin: {rc_settings.MODEL}".encode(), body)
-        # the per-launch selector, defaulting to Sonnet 5.5 (empty value = the pinned default)
-        self.assertIn(b'<option value="" selected>Sonnet 5.5</option>', body)
+        # the per-launch selector, defaulting to Sonnet 5.6 (empty value = the pinned default)
+        self.assertIn(b'<option value="" selected>Sonnet 5.6</option>', body)
 
     def test_root_page_has_live_band_and_the_script_parses(self):
         # the Live band is sourced from /status state (running/extrc/desk), so it can't drift
@@ -383,7 +383,7 @@ class RouteTest(ServerCase):
         status, body = self.get("/launch?proj=p&model=opus&json=1")
         self.assertEqual(json.loads(body)["status"], "launched")
         newsession = next(c for c in calls if "new-session" in " ".join(map(str, c)))
-        self.assertIn("--model opus --remote-control", newsession[-1])
+        self.assertIn("--model claude-opus-5-6 --remote-control", newsession[-1])
 
     def test_launch_route_opus5_alias_keeps_the_previous_opus(self):
         os.makedirs(os.path.join(rc_config.PARENT, "p"))
@@ -419,7 +419,7 @@ class RouteTest(ServerCase):
         d = json.loads(self.get("/create?proj=newp&model=opus")[1])
         self.assertEqual((d["status"], d["launch"]), ("created", "launched"))
         newsession = next(c for c in calls if "new-session" in " ".join(map(str, c)))
-        self.assertIn("--model opus --remote-control", newsession[-1])
+        self.assertIn("--model claude-opus-5-6 --remote-control", newsession[-1])
 
     def test_create_route_on_an_existing_project_says_the_model_was_not_applied(self):
         os.makedirs(os.path.join(rc_config.PARENT, "newp"))

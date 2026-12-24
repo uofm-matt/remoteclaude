@@ -83,13 +83,15 @@ class OrchestrationTest(MockedToolsCase):
     def test_resolve_model_aliases_ids_and_unknown(self):
         # a short alias resolves to the full ID; a full ID passes through; empty -> the pin;
         # anything else is None so the route can reject it rather than pass free text to argv
-        self.assertEqual(rc_settings.resolve_model("opus"), "opus")
+        self.assertEqual(rc_settings.resolve_model("opus"), "claude-opus-5-6")
         self.assertEqual(rc_settings.resolve_model("opus5"), "claude-opus-5")
         self.assertEqual(
             rc_settings.resolve_model("claude-opus-5-5"), "claude-opus-5-5"
         )
-        # bare family names pass to the CLI (latest); older models stay reachable by pinned aliases
-        self.assertEqual(rc_settings.resolve_model("sonnet"), "sonnet")
+        # family names pin the current model by exact ID; older models stay reachable by number
+        self.assertEqual(rc_settings.resolve_model("sonnet"), "claude-sonnet-5-6")
+        self.assertEqual(rc_settings.resolve_model("haiku"), "claude-haiku-5-5")
+        self.assertEqual(rc_settings.resolve_model("fable"), "claude-fable-5-2")
         self.assertEqual(rc_settings.resolve_model("sonnet55"), "claude-sonnet-5-5")
         self.assertEqual(rc_settings.resolve_model("sonnet5"), "claude-sonnet-5")
         self.assertEqual(
@@ -105,7 +107,7 @@ class OrchestrationTest(MockedToolsCase):
         self.assertIsNone(rc_settings.resolve_model("gpt-9"))
         self.assertIsNone(rc_settings.resolve_model("claude-nonexistent"))
 
-    def test_default_pin_is_sonnet_5_5_when_unconfigured(self):
+    def test_default_pin_is_sonnet_5_6_when_unconfigured(self):
         # a fresh interpreter with RC_MODEL unset, so no harness attr can mask the default;
         # Popen because the harness replaces subprocess.run
         env = {k: v for k, v in os.environ.items() if k != "RC_MODEL"}
@@ -116,7 +118,7 @@ class OrchestrationTest(MockedToolsCase):
             env=env,
             cwd=os.path.dirname(rc_settings.__file__),
         )
-        self.assertEqual(proc_.communicate()[0].strip(), "claude-sonnet-5-5")
+        self.assertEqual(proc_.communicate()[0].strip(), "claude-sonnet-5-6")
 
     def test_death_reason_classifies(self):
         self.responses = {"capture-pane": proc(stdout="please trust this workspace\n")}
