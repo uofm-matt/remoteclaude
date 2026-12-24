@@ -278,6 +278,8 @@ func (s *Server) settlePrompt(sess, proj string) string {
 func (s *Server) spawn1(sess, proj string, cmd, envOpts []string) string {
 	args := append([]string{"new-session", "-d", "-s", sess}, envOpts...)
 	args = append(args, "-c", s.projectDir(proj), strings.Join(cmd, " "))
+	// in the same tmux call, so a command that exits at once still leaves its pane to read
+	args = append(args, ";", "set-option", "-t", pane(sess), "remain-on-exit", "on")
 	if !s.newSession(args) { // nonzero: the name is taken, bail
 		return "tmux new-session failed"
 	}
