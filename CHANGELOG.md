@@ -2,6 +2,10 @@
 
 Human-facing chronological record; newest first. One entry per change — what and why.
 
+## 2026-12-24
+
+- v1 draft drops `/roots` and `external` as a stop kind (`api/v1.yaml`, `api/README.md` decisions 7 and 8). Why: `/roots` let a token holder probe any readable directory and nothing removes a root; stopping `external` kills a process found by scan, and a reused process id could be killed. Sessions of kind `external` are still listed.
+
 ## 2026-12-23
 
 - `go/` is a second implementation of the launcher's HTTP surface in Go (standard library only), held to the same contract tests as the Python server: all 56 pass, three runs in a row, and its `/status` matched the live Python launcher's on every member. Why: the Python server is the one that runs today; a Go server is the next step toward a signed, API-driven phone app and a single binary on Linux. Nothing uses it yet: it listens only when started by hand, on its own port. The two page files in `go/assets/` are generated from the Python templates by `go/gen_assets.py` and `go/gen_page_asset.py`; CI has a Go job that checks formatting, runs the contract suite against the binary and fails if the assets are stale.
