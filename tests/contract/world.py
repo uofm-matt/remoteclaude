@@ -10,7 +10,9 @@ of them runs under this world's projects directory, and a stop only signals pids
 """
 
 import contextlib
+import hashlib
 import http.client
+import json
 import os
 import shlex
 import shutil
@@ -26,6 +28,8 @@ from typing import Self
 
 REPO = Path(__file__).resolve().parents[2]
 TOKEN = "contract-token-0123456789"
+DEVICE_TOKEN = "rcd_contract-device-token-0123456789abcdef"
+OTHER_DEVICE_TOKEN = "rcd_contract-other-device-token-0123456789"
 START_TIMEOUT = 10.0
 
 # Answers `auth status` from a file, notes the argv it was launched with, dies when the
@@ -76,6 +80,8 @@ class World(contextlib.ExitStack):
         for d in (self.projects, self.share, self.states, self.config, self.bin):
             d.mkdir()
         (self.config / "token").write_text(TOKEN + "\n")
+        self.device_file = self.config / "devices.json"
+        self.set_devices(DEVICE_TOKEN, OTHER_DEVICE_TOKEN)
         (self.root / "auth.json").write_text(self._login)
         claude = self.root / "claude.sh"
         claude.write_text(FAKE_CLAUDE)
@@ -94,6 +100,7 @@ class World(contextlib.ExitStack):
             "RC_TMUX_BIN": self.tmux,
             "RC_LAUNCHER_BIND": "127.0.0.1",
             "RC_LAUNCHER_TOKEN_FILE": str(self.config / "token"),
+            "RC_DEVICE_TOKENS_FILE": str(self.device_file),
             "RC_LAUNCHER_ROOTS_FILE": str(self.config / "roots.json"),
             "RC_LAUNCHER_SETTINGS_FILE": str(self.config / "settings.json"),
             "RC_PROJECTS_PARENT": str(self.projects),
@@ -104,6 +111,22 @@ class World(contextlib.ExitStack):
             "RC_GIT_TTL": "0",
             "RC_DESK_TTL": "0",
         }
+
+    def set_devices(self, *tokens: str) -> None:
+        """Make exactly these device tokens valid, as the server's own file keeps them."""
+        devices = [
+            {
+                "id": f"dev{n}",
+                "name": f"contract {n}",
+                "sha256": hashlib.sha256(token.encode()).hexdigest(),
+                "created": "2026-01-01T00:00:00Z",
+            }
+            for n, token in enumerate(tokens)
+        ]
+        tmp = self.device_file.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"devices": devices}))
+        tmp.chmod(0o600)
+        tmp.replace(self.device_file)
 
     def _serve(self) -> None:
         with socket.create_server(("127.0.0.1", 0)) as s:
