@@ -183,11 +183,11 @@ SIGTERMed any desktop claude on the project before a resumed launch; it was reti
 2026-09-19 because it could never safely close an external or desktop session in use.)
 
 Every launch passes `--model`, fresh and resume alike: `RC_MODEL` (default
-`claude-sonnet-5-5`, Sonnet 5.5) unless the request names another. A resumed thread otherwise keeps the
+`claude-sonnet-5-6`, Sonnet 5.6) unless the request names another. A resumed thread otherwise keeps the
 model it last ran on, and `--model` overrides that (verified 2026-09-19), so without the
 pin a session drifts. `/launch?model=` takes (the picker's "launch on" dropdown offers a
 subset of these)
-`sonnet`, `opus`, `haiku` and `fable` (bare family names, so the CLI picks the latest in each), the pinned `sonnet55`, `sonnet5` (the previous Sonnet), `opus55`, `opus5` (the previous Opus), `haiku45` and `fable51` (the previous Haiku and Fable), or one of the full IDs those name; `/create` takes the same `model=`;
+`sonnet` (5.6), `opus` (5.6), `haiku` (5.5) and `fable` (5.2), each pinned to an exact ID here, the previous models `sonnet55`, `sonnet5`, `opus55`, `opus5` (the previous Opus), `haiku45` and `fable51` (the previous Haiku and Fable), or one of the full IDs those name; `/create` takes the same `model=`;
 only those IDs ever reach the claude argv, and anything else returns `failed` listing the
 allowed values before anything spawns. A model requested for an already-live project is
 not applied (`already` carries a note); `/stop` then `/launch` to switch. `/status`

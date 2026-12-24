@@ -284,7 +284,7 @@ class Sessions(ContractCase):
     def test_the_model_asked_for_is_the_one_started(self):
         self.assertEqual(self.got["named"][0]["status"], "launched")
         argv = self.argv("grp/named")
-        self.assertEqual(argv[argv.index("--model") + 1], "opus")
+        self.assertEqual(argv[argv.index("--model") + 1], "claude-opus-5-6")
 
     def test_a_second_launch_starts_nothing(self):
         want = {"status": "already", "proj": "plain", "kind": "tmux"}
@@ -323,7 +323,7 @@ class Sessions(ContractCase):
         self.assertTrue((made / ".git").is_dir())
         self.assertEqual((made / "CLAUDE.md").read_text(), "# made\n")
         argv = self.argv("made")
-        self.assertEqual(argv[argv.index("--model") + 1], "haiku")
+        self.assertEqual(argv[argv.index("--model") + 1], "claude-haiku-5-5")
 
     def test_an_unknown_model_starts_nothing(self):
         self.world.project("quiet")

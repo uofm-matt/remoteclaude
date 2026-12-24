@@ -44,7 +44,7 @@ project already has a live session in any form (a launcher tmux session, a
 `claude --remote-control` started in a terminal, or a plain desktop claude), the tap
 starts nothing and says which kind is live, and it never closes a desktop session. To
 replace one, stop it (the ✕) and launch again. Every launched session is pinned to
-`claude-sonnet-5-5` (Sonnet 5.5) with `--model` (`RC_MODEL`), because a resumed thread otherwise keeps
+`claude-sonnet-5-6` (Sonnet 5.6) with `--model` (`RC_MODEL`), because a resumed thread otherwise keeps
 whatever model it last ran on; the picker's model dropdown, or `/launch?model=`, picks
 another allowlisted model for that one launch. `RC_RESUME` sets the resume mode. See
 [RUNBOOK.md](RUNBOOK.md#resume--idempotent-launch).
