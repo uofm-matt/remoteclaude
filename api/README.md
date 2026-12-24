@@ -4,15 +4,28 @@ Two OpenAPI 3.0.3 documents:
 
 - `current.yaml` is what the launcher answers today. It is frozen, and a test suite holds the
   running server to it.
-- `v1.yaml` is the draft for a native app, under `/api/v1`. No server answers it yet.
+- `v1.yaml` is the draft for a native app, under `/api/v1`. Only the Go server (`go/`) answers it,
+  on the same port as the old routes; the Python launcher does not.
 
-## Testing a server against `current.yaml`
+## Running v1
+
+A device token is made on the computer and shown once; the server keeps only its hash in
+`devices.json` beside the launcher token (`RC_DEVICE_TOKENS_FILE`), read on every request:
+
+```
+rcgo token new phone    # prints the token
+rcgo token list
+rcgo token revoke ID
+```
+
+## Testing a server against `current.yaml` and `v1.yaml`
 
 ```
 uv run --no-project --python 3.14 --with openapi-spec-validator python -m unittest tests.contract.test_current
 ```
 
-It takes about 10 seconds. `tests/contract/world.py` starts the server in a sealed world: its
+`tests.contract.test_v1` does the same for `v1.yaml` and skips itself when the server has no `/api/v1`.
+Each takes 10 to 25 seconds. `tests/contract/world.py` starts the server in a sealed world: its
 own HOME, token, projects, share and tmux socket, and a stand-in `claude`. Real sessions are
 out of reach. It runs on macOS and Linux, and needs `tmux` and `git`.
 

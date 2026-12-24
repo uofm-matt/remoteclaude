@@ -64,4 +64,4 @@ jobs:
       - name: Contract tests against the Go server
         env:
           RC_CONTRACT_CMD: ${{ runner.temp }}/rcgo
-        run: python3 -m unittest tests.contract.test_current
+        run: python3 -m unittest tests.contract.test_current tests.contract.test_v1
