@@ -81,7 +81,7 @@ which `downloadFile` already carries the first of.
 | `GET /launch` | `POST /launch` |
 | `GET /stop`, `GET /stop?desk=1` | `POST /stop` with a `kind` |
 | `GET /create` | `POST /projects`, then `POST /launch` |
-| `GET /addroot` | `POST /roots` |
+| `GET /addroot` | not in v1, add roots on the computer |
 | `GET /settings` | `PUT /settings`, both switches at once |
 | `GET /files/<folder>`, a page | `GET /folder` |
 | `GET`, `DELETE /files/<file>` | `GET`, `DELETE /file` |
@@ -134,12 +134,11 @@ against the versions chosen before relying on them.
 5. Whether the app may take its first libraries, OkHttp and kotlinx-serialization. The generated
    client needs them.
 6. Which models the picker shows. Recommended: every short name the server knows.
-7. Whether `/roots` stays in v1. A token holder can list the folder names, git branch and
-   dirty state of any directory the server can read, and nothing removes a root. Recommended:
-   leave it out and add roots on the computer, as the RUNBOOK does, or limit it to paths
-   under the home directory.
-8. Whether `external` stays a stop kind. Closing one kills a process found by scan, and a
-   reused process id could be killed. Recommended: leave it out of v1.
+7. Decided 2026-12-24: `/roots` is not in v1. A token holder could list folder names, git branch
+   and dirty state of any readable directory, and nothing removes a root. Roots are added on the
+   computer, as the RUNBOOK says.
+8. Decided 2026-12-24: `external` cannot be stopped through v1. Closing one kills a process found by
+   scan, and a reused process id could be killed. It is still listed.
 9. Whether v1 is served over plain HTTP at all. A token never expires and travels in the clear
    there. Recommended: HTTPS only, refused by the app otherwise, and an optional `expires_at`
    on tokens before the first one is issued.

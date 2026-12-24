@@ -163,40 +163,8 @@ paths:
         "401": {$ref: "#/components/responses/Unauthorized"}
         "409":
           description: |
-            The name is taken by something that is not a project: a category, a root, a file, or
+            The name is taken by something that is not a project: a category, a file, or
             another spelling on a disk that ignores case.
-          content:
-            application/problem+json:
-              schema: {$ref: "#/components/schemas/Problem"}
-        "507": {$ref: "#/components/responses/NotStored"}
-  /roots:
-    post:
-      tags: [launcher]
-      operationId: addRoot
-      summary: List the projects of one more directory
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: {$ref: "#/components/schemas/NewRoot"}
-      responses:
-        "200":
-          description: The directory is a root. `changed` is true if this call added it.
-          content:
-            application/json:
-              schema: {$ref: "#/components/schemas/RootResult"}
-        "400":
-          description: |
-            Not a NewRoot, or not a directory that can be a root: relative, missing, unreadable,
-            too broad, or with a name that cannot start a project `id`.
-          content:
-            application/problem+json:
-              schema: {$ref: "#/components/schemas/Problem"}
-        "401": {$ref: "#/components/responses/Unauthorized"}
-        "409":
-          description: |
-            Its name is taken, or it overlaps the projects directory, another root or the file
-            share.
           content:
             application/problem+json:
               schema: {$ref: "#/components/schemas/Problem"}
@@ -498,7 +466,7 @@ components:
       type: object
       required: [id, sessions]
       properties:
-        id: {type: string, description: "`name`, or `group/name` in a category or an added root. Its only name: show it and send it as it is.", example: group/name}
+        id: {type: string, description: "`name`, or `group/name` in a category. Its only name: show it and send it as it is.", example: group/name}
         sessions:
           type: array
           description: |
@@ -551,7 +519,10 @@ components:
       required: [project, kind]
       properties:
         project: {type: string, maxLength: 511, description: A project `id`., example: group/name}
-        kind: {$ref: "#/components/schemas/SessionKind"}
+        kind:
+          type: string
+          enum: [launcher, desk]
+          description: "`external` sessions cannot be closed through v1."
     SettingsRequest:
       type: object
       additionalProperties: false
@@ -574,17 +545,6 @@ components:
       properties:
         changed: {type: boolean, description: False when it already was as asked.}
         project: {$ref: "#/components/schemas/Project"}
-    NewRoot:
-      type: object
-      additionalProperties: false
-      required: [path]
-      properties:
-        path: {type: string, maxLength: 4096, pattern: "^(/|~/)", description: "Absolute, or from the home directory with `~/`."}
-    RootResult:
-      type: object
-      required: [changed]
-      properties:
-        changed: {type: boolean, description: False when it already was a root.}
     Folder:
       type: object
       required: [items]
