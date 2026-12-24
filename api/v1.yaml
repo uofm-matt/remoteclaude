@@ -7,7 +7,7 @@ info:
     url: https://opensource.org/license/mit
   description: |
     Start, watch and close Claude Code sessions on one computer, and use its file share.
-    A draft: no server answers these routes yet. `README.md` beside this file has the reasons.
+    A draft that the Go server answers. `README.md` beside this file has the reasons.
     The computer may run macOS or Linux, and nothing here depends on which.
 
     Rules for every operation:

@@ -26,6 +26,9 @@ type Server struct {
 
 func main() {
 	cfg := loadConfig()
+	if len(os.Args) > 1 && os.Args[1] == "token" {
+		os.Exit(tokenCommand(cfg, os.Args[2:]))
+	}
 	if cfg.Token == "" {
 		log.Fatal("no launcher token: run install.sh (writes ~/.config/rc-launcher/token)")
 	}
@@ -50,6 +53,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	if r.Method == http.MethodGet && r.URL.Path == "/version" {
 		s.jsonOut(w, 200, map[string]string{"version": s.version()})
+		return
+	}
+	if isV1(r.URL.Path) {
+		s.serveV1(w, r)
 		return
 	}
 	if !s.authed(r, q) {
