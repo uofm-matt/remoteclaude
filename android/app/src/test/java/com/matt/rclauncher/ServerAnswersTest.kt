@@ -4,10 +4,14 @@ import com.matt.rclauncher.api.models.SessionKind
 import com.matt.rclauncher.api.models.SessionState
 import com.matt.rclauncher.api.models.SettingsRequest
 import com.matt.rclauncher.api.models.StopRequest
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
@@ -15,6 +19,8 @@ import kotlinx.coroutines.withTimeout
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.SocketEffect
+import okhttp3.Call
+import okhttp3.EventListener
 import okhttp3.tls.HandshakeCertificates
 import okhttp3.tls.HeldCertificate
 import org.junit.After
@@ -115,6 +121,27 @@ class ServerAnswersTest {
             Thread.sleep(300)  // now it waits for the body
             withTimeout(5.seconds) { work.cancelAndJoin() }
             assertTrue(work.getCompletionExceptionOrNull() is CancellationException)
+        }
+    }
+
+    @Test fun cancellingDoesNotWaitForABusyCaller() {
+        val ended = CountDownLatch(1)
+        val client = httpsClient(certificates.sslSocketFactory(), certificates.trustManager).newBuilder()
+            .eventListener(object : EventListener() {
+                override fun canceled(call: Call) = ended.countDown()
+            }).build()
+        val listened = Server(Pairing(fake.url("/").newBuilder().host("localhost").build(), "rcd_x"), client)
+        fake.enqueue(answer(200, "{}").headersDelay(60, TimeUnit.SECONDS).build())
+        val free = CountDownLatch(1)
+        Executors.newSingleThreadExecutor().asCoroutineDispatcher().use { caller ->
+            val work = CoroutineScope(caller).async { listened.status() }
+            fake.takeRequest()
+            caller.executor.execute { free.await() }
+            work.cancel()
+            val inTime = ended.await(5, TimeUnit.SECONDS)
+            free.countDown()
+            runBlocking { work.join() }
+            assertTrue(inTime)
         }
     }
 }
