@@ -9,7 +9,7 @@ TMUX_BIN="${RC_TMUX_BIN:-$(command -v tmux || true)}"
 
 case "$OS" in
   Darwin)
-    for l in com.matt.rc-launcher com.matt.rc-healthcheck; do
+    for l in com.matt.rc-launcher com.matt.rc-healthcheck com.matt.rc-https; do
       launchctl bootout "gui/$(id -u)/${l}" 2>/dev/null || true
       rm -f "$HOME/Library/LaunchAgents/${l}.plist"
     done
@@ -35,4 +35,5 @@ fi
 python3 "$REPO/rc_state_hook.py" --remove-hook "$REPO" 2>/dev/null || true
 
 echo "rc-launcher unloaded; rc-* sessions stopped."
-echo "(token kept at ~/.config/rc-launcher/token; delete it to rotate)"
+echo "(kept in ~/.config/rc-launcher: the token, the device tokens, and in tls/ the private CA and its key."
+echo " Delete them to rotate. The Go server's binary stays at ~/.local/bin/rcgo.)"

@@ -41,6 +41,7 @@ This is the whole Mac-side footprint. Take the network items to ops-notes.
 |---|---|---|
 | `rc_launcher.py` + `com.matt.rc-launcher` LaunchAgent | always-on web server, one cheap process, binds `0.0.0.0:8787`, token-guarded | installed by `install.sh` |
 | `rc_healthcheck.py` + `com.matt.rc-healthcheck` LaunchAgent | health watchdog, every 30 min: `claude auth status` (login), free space (< 5 GiB alert), and a `/version` GET (launcher wedged/down); notifies on any | installed by `install.sh` |
+| `rcgo` (built from `go/`) + `com.matt.rc-https` LaunchAgent | the Go server, for the Android app over HTTPS on `8788`; same token, projects, sessions and share as the launcher. It opens plain `8789` too | `./install.sh --https` |
 | `tmux` | holds each launched RC session | `brew install tmux` (was missing) |
 | `claude` binary | `~/.local/bin/claude` v2.1.258, logged in once via `/login` so the OAuth token is cached | present; confirm login |
 | `pmset` | `autorestart 1`, `sleep 0`, `disksleep 0` so it powers back on and stays awake | manual (sudo) |
@@ -108,6 +109,27 @@ Sharing → Remote Login.
 
 On the phone: open `http://<mac-lan-ip>:8787/?token=<token>` (the install
 script prints the full URL), then **Add to Home Screen**.
+
+### HTTPS for the Android app (macOS)
+
+```sh
+./install.sh --https
+```
+
+It builds the Go server into `~/.local/bin/rcgo` and runs it beside the launcher, which keeps
+running untouched on 8787. The first run stops and prints the `rcgo cert` command to make the
+certificate; run that, then this again. The app trusts the certificate only if its build had the
+CA (`android/README.md`), and its saved URL has to be `https://<mac-lan-ip>:8788/?token=<token>`.
+
+- Run it again after a change in `go/`, and after re-running `install.sh` with new settings: the
+  service holds a copy of the launcher's. `--reload` restarts the launcher only.
+- After rotating the token, or replacing the whole `tls` folder:
+  `launchctl kickstart -k gui/$(id -u)/com.matt.rc-https`.
+- launchd restarts it if it dies. The watchdog does not check it, so a hang shows up only as the
+  app's "can't reach" screen. Logs: `~/Library/Logs/rc-launcher/rc-https.log` and `.err`.
+- To stop using it: `launchctl bootout gui/$(id -u)/com.matt.rc-https`, delete its plist from
+  `~/Library/LaunchAgents`, and put the plain URL back in the app. `./uninstall.sh` unloads it with
+  the rest and leaves `~/.local/bin/rcgo`.
 
 ## Daily use
 

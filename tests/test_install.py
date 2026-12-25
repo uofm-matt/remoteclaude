@@ -16,6 +16,7 @@ REPO = Path(__file__).resolve().parent.parent
 DARWIN = sys.platform == "darwin"
 LAUNCHER_PLIST = "Library/LaunchAgents/com.matt.rc-launcher.plist"
 HEALTH_PLIST = "Library/LaunchAgents/com.matt.rc-healthcheck.plist"
+HTTPS_PLIST = "Library/LaunchAgents/com.matt.rc-https.plist"
 UNIT = ".config/systemd/user/rc-launcher.service"
 
 
@@ -43,7 +44,9 @@ class InstallTest(unittest.TestCase):
         path.write_text(f"#!/bin/sh\n{body}")
         path.chmod(path.stat().st_mode | stat.S_IXUSR)
 
-    def _run(self, script: str, **extra: str) -> subprocess.CompletedProcess:
+    def _run(
+        self, script: str, *args: str, **extra: str
+    ) -> subprocess.CompletedProcess:
         # a session the launcher started carries RC_* settings that install.sh would keep
         inherited = {k: v for k, v in os.environ.items() if not k.startswith("RC_")}
         env = {**inherited, **self.env, **extra}
@@ -51,7 +54,10 @@ class InstallTest(unittest.TestCase):
             if key not in extra:
                 env.pop(key, None)
         return subprocess.run(
-            ["bash", str(REPO / script)], capture_output=True, text=True, env=env
+            ["bash", str(REPO / script), *args],
+            capture_output=True,
+            text=True,
+            env=env,
         )
 
     def _launcher_env(self) -> dict[str, str]:
@@ -135,6 +141,86 @@ class InstallTest(unittest.TestCase):
         done = self._run("install.sh")
         self.assertNotEqual(done.returncode, 0)
         self.assertNotIn("bootout", self.calls.read_text())
+
+    def _launchctl(self) -> list[str]:
+        """The launchctl verbs that were run, in order."""
+        return [line.split()[1] for line in self.calls.read_text().splitlines()]
+
+    def _https_ready(self) -> None:
+        """An installed launcher, a certificate, and a `go` that writes what -o names."""
+        self._run("install.sh", RC_RESUME="fork")
+        tls = self.home / ".config/rc-launcher/tls"
+        tls.mkdir()
+        self.certificate = tls / "server.pem"
+        subprocess.run(
+            ["openssl", "req", "-x509", "-nodes", "-newkey", "rsa:2048", "-days", "2"]
+            + ["-subj", "/CN=test", "-keyout", os.devnull, "-out", self.certificate],
+            check=True,
+            capture_output=True,
+        )
+        self._stub("go", 'while [ "$1" != -o ]; do shift; done; echo built > "$2"\n')
+        self.calls.write_text("")
+
+    @unittest.skipUnless(DARWIN, "launchd plists")
+    def test_https_runs_beside_the_launcher_with_its_settings(self):
+        self._https_ready()
+        before = (self.home / LAUNCHER_PLIST).read_bytes()
+        done = self._run("install.sh", "--https")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual((self.home / LAUNCHER_PLIST).read_bytes(), before)
+        self.assertEqual(self._launchctl(), ["enable", "bootout", "bootstrap"])
+        self.assertNotIn("rc-launcher", self.calls.read_text())
+        service = plistlib.loads((self.home / HTTPS_PLIST).read_bytes())
+        rcgo = self.home / ".local/bin/rcgo"
+        self.assertEqual(rcgo.read_text(), "built\n")
+        self.assertEqual(service["ProgramArguments"], [str(rcgo)])
+        ports = {"RC_LAUNCHER_PORT": "8789", "RC_TLS_PORT": "8788"}
+        self.assertEqual(service["EnvironmentVariables"], self._launcher_env() | ports)
+        self.assertEqual(service["Label"], "com.matt.rc-https")
+        logs = {Path(service[f"Standard{k}Path"]).name for k in ("Out", "Error")}
+        self.assertEqual(logs, {"rc-https.log", "rc-https.err"})
+        self.calls.write_text("")
+        self._run("uninstall.sh")
+        self.assertFalse((self.home / HTTPS_PLIST).exists())
+        self.assertRegex(self.calls.read_text(), r"bootout gui/\d+/com.matt.rc-https")
+
+    @unittest.skipUnless(DARWIN, "launchd plists")
+    def test_https_tries_again_while_the_old_service_is_still_leaving(self):
+        self._https_ready()
+        self._stub(
+            "launchctl",
+            f'echo launchctl "$@" >> "{self.calls}"\n'
+            f'[ "$1" != bootstrap ] || [ "$(grep -c bootstrap "{self.calls}")" = 2 ]\n',
+        )
+        done = self._run("install.sh", "--https")
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertEqual(self._launchctl()[-2:], ["bootstrap", "bootstrap"])
+
+    @unittest.skipUnless(DARWIN, "launchd plists")
+    def test_https_refuses_a_port_the_launcher_already_has(self):
+        self._https_ready()
+        self._run("install.sh", RC_LAUNCHER_PORT="8788")
+        self.calls.write_text("")
+        done = self._run("install.sh", "--https")
+        self.assertEqual((done.returncode, self._launchctl()), (1, []))
+
+    @unittest.skipUnless(DARWIN, "launchd plists")
+    def test_https_without_a_certificate_or_a_build_loads_nothing(self):
+        self._https_ready()
+        self._stub("go", "exit 1\n")
+        no_build = self._run("install.sh", "--https")
+        self.assertIn("go build failed", no_build.stdout)
+        self._stub("go", 'while [ "$1" != -o ]; do shift; done; echo built > "$2"\n')
+        self.certificate.write_text("")
+        empty = self._run("install.sh", "--https")
+        self.certificate.unlink()
+        missing = self._run("install.sh", "--https")
+        self.assertIn("no valid certificate", empty.stdout)
+        self.assertIn("no valid certificate", missing.stdout)
+        codes = [r.returncode for r in (no_build, empty, missing)]
+        self.assertEqual(codes, [1, 1, 1])
+        self.assertFalse((self.home / HTTPS_PLIST).exists())
+        self.assertEqual(self.calls.read_text(), "")
 
     def test_uninstall_removes_the_hook_even_with_no_session_left(self):
         self._stub("tmux", "exit 0\n")  # lists no sessions: grep finds nothing

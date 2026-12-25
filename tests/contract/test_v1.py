@@ -11,6 +11,7 @@ import json
 import os
 import socket
 import ssl
+import subprocess
 import threading
 import time
 import unittest
@@ -483,6 +484,19 @@ class Sessions(V1Case):
         self.assertTrue(got["changed"])
         self.assertEqual(got["project"]["sessions"][0]["model"], self.other)
         self.assertEqual(self.model_of("grp/named"), self.other)
+
+    def test_sessions_do_not_inherit_the_servers_ports(self):
+        # an ./install.sh run in a session would take them for the caller's own choice
+        shown = subprocess.run(
+            [self.world.tmux, "show-environment", "-g"],
+            env=self.world.env,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        self.assertIn("RC_SHARE_DIR=", shown)
+        self.assertNotIn("RC_LAUNCHER_PORT=", shown)
+        self.assertNotIn("RC_TLS_PORT=", shown)
 
     def test_a_second_launch_starts_nothing_and_keeps_the_model(self):
         got = self.second.json

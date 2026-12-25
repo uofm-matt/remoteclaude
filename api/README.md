@@ -38,6 +38,9 @@ security add-trusted-cert -r trustRoot -p ssl -k ~/Library/Keychains/login.keych
 Firefox and its relatives may use a certificate store of their own; import `ca.pem` in their settings.
 The Android app gets it at build time (`android/README.md`).
 
+On macOS `./install.sh --https` builds the server and keeps it running beside the launcher
+(RUNBOOK, "HTTPS for the Android app").
+
 HTTP/2 is off, because the contract suite speaks only HTTP/1.1.
 
 A device token is made on the computer and shown once; the server keeps only its hash in
