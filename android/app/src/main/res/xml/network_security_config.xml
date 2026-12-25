@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  The launcher is plain HTTP on the LAN / tailnet by design (no HTTPS), and Android
-  blocks cleartext by default on API 28+. Permit it. The app only ever talks to the
+  The Python launcher is plain HTTP on the LAN / tailnet by design, and Android
+  blocks cleartext by default on API 28+. Permit it. A build with RC_CA_PEM replaces this
+  file with one that also trusts the private CA (app/build.gradle.kts). The app only ever talks to the
   Launcher URL you configure, which rides your private LAN or the Tailscale subnet
   route, never the open internet.
 -->

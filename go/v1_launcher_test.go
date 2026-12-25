@@ -31,10 +31,11 @@ while :; do sleep 0.1; done
 `
 
 type v1World struct {
-	t    *testing.T
-	root string
-	s    *Server
-	url  string
+	t      *testing.T
+	root   string
+	s      *Server
+	url    string
+	client *http.Client
 }
 
 func newV1World(t *testing.T) *v1World {
@@ -76,8 +77,8 @@ func newV1World(t *testing.T) *v1World {
 		ClaudeBin: filepath.Join(root, "claude"), Groups: map[string]bool{"grp": true},
 		Home: filepath.Join(root, "home"),
 	}}
-	ts := httptest.NewServer(w.s)
-	w.url = ts.URL + v1Prefix
+	ts := httptest.NewTLSServer(w.s)
+	w.url, w.client = ts.URL+v1Prefix, ts.Client()
 	t.Cleanup(func() {
 		ts.Close()
 		_ = exec.Command(filepath.Join(root, "tmux"), "kill-server").Run()
@@ -120,7 +121,7 @@ func (w *v1World) do(method, path, body string) v1Reply {
 	w.t.Helper()
 	req, _ := http.NewRequest(method, w.url+path, strings.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+v1TestToken)
-	res, err := http.DefaultClient.Do(req)
+	res, err := w.client.Do(req)
 	if err != nil {
 		w.t.Fatal(err)
 	}

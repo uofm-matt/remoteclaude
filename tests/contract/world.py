@@ -18,6 +18,7 @@ import shlex
 import shutil
 import signal
 import socket
+import ssl
 import subprocess
 import sys
 import tempfile
@@ -77,11 +78,20 @@ class World(contextlib.ExitStack):
         self.states = self.root / "states"
         self.config = self.root / "config"
         self.bin = self.root / "bin"
-        for d in (self.projects, self.share, self.states, self.config, self.bin):
+        self.tls = self.config / "tls"
+        for d in (
+            self.projects,
+            self.share,
+            self.states,
+            self.config,
+            self.bin,
+            self.tls,
+        ):
             d.mkdir()
         (self.config / "token").write_text(TOKEN + "\n")
         self.device_file = self.config / "devices.json"
         self.set_devices(DEVICE_TOKEN, OTHER_DEVICE_TOKEN)
+        self.set_certificate()
         (self.root / "auth.json").write_text(self._login)
         claude = self.root / "claude.sh"
         claude.write_text(FAKE_CLAUDE)
@@ -101,6 +111,7 @@ class World(contextlib.ExitStack):
             "RC_LAUNCHER_BIND": "127.0.0.1",
             "RC_LAUNCHER_TOKEN_FILE": str(self.config / "token"),
             "RC_DEVICE_TOKENS_FILE": str(self.device_file),
+            "RC_TLS_DIR": str(self.tls),
             "RC_LAUNCHER_ROOTS_FILE": str(self.config / "roots.json"),
             "RC_LAUNCHER_SETTINGS_FILE": str(self.config / "settings.json"),
             "RC_PROJECTS_PARENT": str(self.projects),
@@ -128,9 +139,30 @@ class World(contextlib.ExitStack):
         tmp.chmod(0o600)
         tmp.replace(self.device_file)
 
+    def set_certificate(self) -> None:
+        """Give the server a new certificate, which is the only one connect_tls trusts.
+        server.pem holds the certificate and its key, as `rcgo cert` writes it."""
+        cert, key = self.root / "cert.pem", self.root / "key.pem"
+        subprocess.run(
+            ["openssl", "req", "-x509", "-nodes", "-newkey", "ec"]
+            + ["-pkeyopt", "ec_paramgen_curve:secp384r1", "-days", "2"]
+            + ["-subj", "/CN=contract", "-addext", "subjectAltName=IP:127.0.0.1"]
+            + ["-keyout", str(key), "-out", str(cert)],
+            check=True,
+            capture_output=True,
+        )
+        tmp = self.tls / "server.tmp"
+        tmp.write_text(cert.read_text() + key.read_text())
+        tmp.replace(self.tls / "server.pem")
+        self.trust = ssl.create_default_context(cafile=cert)
+
     def _serve(self) -> None:
-        with socket.create_server(("127.0.0.1", 0)) as s:
+        with (
+            socket.create_server(("127.0.0.1", 0)) as s,
+            socket.create_server(("127.0.0.1", 0)) as t,
+        ):
             self.port = s.getsockname()[1]
+            self.tls_port = t.getsockname()[1]
         cmd = shlex.split(os.environ.get("RC_CONTRACT_CMD", "")) or [
             sys.executable,
             str(REPO / "rc_launcher.py"),
@@ -139,7 +171,11 @@ class World(contextlib.ExitStack):
         with self.log.open("wb") as log:
             self.server = subprocess.Popen(
                 cmd,
-                env=self.env | {"RC_LAUNCHER_PORT": str(self.port)},
+                env=self.env
+                | {
+                    "RC_LAUNCHER_PORT": str(self.port),
+                    "RC_TLS_PORT": str(self.tls_port),
+                },
                 cwd=self.root,
                 stdout=log,
                 stderr=subprocess.STDOUT,
@@ -171,6 +207,12 @@ class World(contextlib.ExitStack):
 
     def connect(self, timeout: float = 30) -> http.client.HTTPConnection:
         return http.client.HTTPConnection("127.0.0.1", self.port, timeout=timeout)
+
+    def connect_tls(self, timeout: float = 30) -> http.client.HTTPSConnection:
+        """Verifies the server's certificate, address included."""
+        return http.client.HTTPSConnection(
+            "127.0.0.1", self.tls_port, timeout=timeout, context=self.trust
+        )
 
     def project(self, name: str, git: bool = False) -> Path:
         path = self.projects / name

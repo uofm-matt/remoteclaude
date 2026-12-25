@@ -2,13 +2,15 @@
 
 Written from the document alone. V1Client.call checks each answer against it; the assertions
 here are the rules a schema cannot say. The suite skips itself when the server does not serve
-/api/v1 (the default Python launcher does not). A world per class.
+/api/v1 (the default Python launcher does not). It speaks HTTPS and verifies the certificate.
+A world per class.
 """
 
 import importlib.util
 import json
 import os
 import socket
+import ssl
 import threading
 import time
 import unittest
@@ -29,12 +31,20 @@ NOT_ROOT = unittest.skipIf(ROOT, "root can write anywhere")
 JSON = {"Content-Type": "application/json"}
 STREAM = {"Content-Type": "application/octet-stream"}
 # Documented answers that no sealed world can provoke: a session that survives a kill.
+PROBLEM = "application/problem+json"
 UNREACHABLE = {("POST", "/stop", 409)}
 served = threading.Event()
 
 
 def dumps(obj: object) -> bytes:
     return json.dumps(obj).encode()
+
+
+def plain(world: World, method: str, path: str, body: bytes | None = None):
+    """One v1 request over plain HTTP, with a good token."""
+    return spec.Client(world).raw(
+        method, f"/api/v1{path}", body, {"Authorization": f"Bearer {DEVICE_TOKEN}"}
+    )
 
 
 class V1Case(unittest.TestCase):
@@ -47,8 +57,19 @@ class V1Case(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.world = cls.enterClassContext(World())
         cls.client = spec.V1Client(cls.world)
-        if cls.client.raw("GET", "/api/v1/status").status != 200:
-            raise unittest.SkipTest("the server does not serve /api/v1")
+        # Skipped only when neither port knows v1. A server that answers it on the wrong port,
+        # or whose HTTPS is down, fails instead.
+        try:
+            over_tls = cls.client.raw("GET", "/api/v1/status").status
+        except ConnectionRefusedError:
+            on_plain = plain(cls.world, "GET", "/status")
+            if on_plain.status == 200 or (
+                on_plain.headers.get_content_type() == PROBLEM
+            ):
+                raise
+            raise unittest.SkipTest("the server does not serve /api/v1") from None
+        if over_tls != 200:
+            raise RuntimeError(f"/api/v1/status over HTTPS is a {over_tls}")
         served.set()
         cls.populate()
 
@@ -86,6 +107,54 @@ class Bodies(V1Case):
             with self.subTest(raw=raw):
                 reply = self.client.call("POST", "/launch", raw, headers=JSON)
                 self.problem(reply, 400)
+
+
+class Transport(V1Case):
+    def test_plain_http_is_a_403_for_every_operation_and_does_nothing(self):
+        (self.world.share / "keep.txt").write_text("keep")
+        routes = {(method, path) for method, path, _ in spec.documented("v1")}
+        for method, path in sorted(routes | {("GET", "/nope"), ("GET", "")}):
+            body = b"{}" if method in ("POST", "PUT") else None
+            with self.subTest(method=method, path=path):
+                reply = plain(self.world, method, path, body)
+                self.problem(reply, 403)
+                if body:
+                    self.assertEqual(reply.headers["Connection"], "close")
+        self.problem(plain(self.world, "DELETE", "/file?path=keep.txt"), 403)
+        self.assertTrue((self.world.share / "keep.txt").exists())
+
+    def test_plain_http_does_not_say_whether_a_token_is_good(self):
+        good = plain(self.world, "GET", "/status")
+        bad = spec.Client(self.world).raw("GET", "/api/v1/status", headers={})
+        self.assertEqual((good.status, good.body), (bad.status, bad.body))
+
+    def test_a_renewed_certificate_is_served_without_a_restart(self):
+        old = self.world.trust
+        self.addCleanup(self.world.set_certificate)
+        self.world.set_certificate()
+        self.assertEqual(self.client.get("/status").status, 200)
+        self.world.trust = old
+        with self.assertRaises(ssl.SSLCertVerificationError):
+            self.client.get("/status")
+
+    def test_http_1_1_over_tls_1_3_is_all_it_speaks(self):
+        ctx = ssl.create_default_context(cafile=self.world.root / "cert.pem")
+        ctx.set_alpn_protocols(["h2", "http/1.1"])
+        address = ("127.0.0.1", self.world.tls_port)
+        with socket.create_connection(address, 10) as raw:
+            with ctx.wrap_socket(raw, server_hostname="127.0.0.1") as s:
+                self.assertEqual(s.version(), "TLSv1.3")
+                self.assertEqual(s.selected_alpn_protocol(), "http/1.1")
+        ctx.maximum_version = ssl.TLSVersion.TLSv1_2
+        with socket.create_connection(address, 10) as raw:
+            with self.assertRaises(ssl.SSLError):
+                ctx.wrap_socket(raw, server_hostname="127.0.0.1")
+
+    def test_the_old_routes_answer_on_the_https_port_too(self):
+        conn = self.world.connect_tls()
+        conn.request("GET", "/status?json=1", headers=spec.COOKIE)
+        self.assertEqual(conn.getresponse().status, 200)
+        conn.close()
 
 
 class Access(V1Case):
@@ -257,7 +326,7 @@ class Access(V1Case):
         self.assertFalse((self.world.projects / "extra").exists())
 
     def test_one_connection_carries_many_requests(self):
-        conn = self.world.connect()
+        conn = self.world.connect_tls()
         self.addCleanup(conn.close)
         headers = {"Authorization": f"Bearer {DEVICE_TOKEN}"}
         for _ in range(3):
@@ -1015,7 +1084,7 @@ class Uploads(V1Case):
 
     def test_a_body_that_is_cut_short_keeps_what_arrived(self):
         n = len(self.DATA)
-        conn = self.world.connect()
+        conn = self.world.connect_tls()
         query = "&".join(
             f"{k}={quote(v)}" for k, v in self.query("cut.bin", offset="0").items()
         )
@@ -1044,7 +1113,7 @@ class Uploads(V1Case):
     def test_a_body_longer_than_the_rest_is_a_400_whatever_its_length(self):
         # offset + Content-Length wraps past 2**63 if added: the check must not
         self.send("huge.bin", b"a", 0, size=2)
-        conn = self.world.connect()
+        conn = self.world.connect_tls()
         query = "&".join(
             f"{k}={quote(v)}"
             for k, v in self.query("huge.bin", size=2, offset="1").items()
@@ -1087,7 +1156,7 @@ class Uploads(V1Case):
 
     def test_the_newest_put_takes_over_and_the_older_one_stores_nothing_more(self):
         n = len(self.DATA)
-        old = self.world.connect()
+        old = self.world.connect_tls()
         query = "&".join(
             f"{k}={quote(v)}" for k, v in self.query("race.bin", offset="0").items()
         )
