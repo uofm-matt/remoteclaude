@@ -12,7 +12,6 @@ Set RC_NOTIFY_URL to an ntfy topic (or any webhook) to also get a phone push;
 unset, it falls back to a local desktop notification (macOS or Linux) only.
 """
 
-import contextlib
 import http.client
 import json
 import os
@@ -60,11 +59,13 @@ def notify(title: str, msg: str) -> None:
     elif shutil.which("notify-send"):
         subprocess.run(["notify-send", title, msg], capture_output=True)
     if NOTIFY_URL:
-        req = urllib.request.Request(
-            NOTIFY_URL, data=msg.encode(), headers={"Title": title}
-        )
-        with contextlib.suppress(OSError):
+        try:
+            req = urllib.request.Request(
+                NOTIFY_URL, data=msg.encode(), headers={"Title": title}
+            )
             urllib.request.urlopen(req, timeout=10)
+        except (OSError, ValueError, http.client.HTTPException) as e:
+            print(f"phone push failed: {str(e) or type(e).__name__}", flush=True)
 
 
 def check_disk() -> None:
@@ -77,9 +78,9 @@ def check_disk() -> None:
             continue
         free_gb = st.f_bavail * st.f_frsize / 1024**3
         if free_gb < MIN_FREE_GB:
-            notify(
-                "RC launcher: low disk", f"{label} ({path}) has {free_gb:.1f} GiB free"
-            )
+            low = f"{label} ({path}) has {free_gb:.1f} GiB free"
+            print(f"low disk: {low}", flush=True)
+            notify("RC launcher: low disk", low)
 
 
 def check_launcher() -> str:
@@ -104,6 +105,8 @@ def check_launcher() -> str:
 def main() -> None:
     # the watchdog can afford a longer probe than the badge
     state, detail = auth_status(timeout=20)
+    if state == "unknown":  # one slow start of claude is no login problem
+        state, detail = auth_status(timeout=20)
     version = (
         check_launcher()
     )  # notifies if the launcher is down; returns the live build

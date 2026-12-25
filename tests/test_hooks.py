@@ -15,6 +15,7 @@ import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import rc_claude
 import rc_healthcheck
@@ -183,7 +184,7 @@ class HookTest(unittest.TestCase):
         self.assertEqual(sum(len(v) for v in s2["hooks"].values()), total)
         # drive it through the CLI too (what the scripts call), then via cli --remove-hook
         with redirect_stdout(io.StringIO()):
-            rc_state_hook.cli(["--remove-hook", "/r"])
+            rc_state_hook.cli(["--remove-hook"])
         s3 = json.loads(Path(rc_state_hook.SETTINGS).read_text())
         self.assertFalse(any(mine(s3, ev) for ev in rc_state_hook.EVENTS))  # ours gone
         self.assertIn("other", json.dumps(s3))  # the unrelated hook preserved
@@ -193,7 +194,74 @@ class HookTest(unittest.TestCase):
             mine(json.loads(Path(rc_state_hook.SETTINGS).read_text()), "Stop")
         )
         os.remove(rc_state_hook.SETTINGS)
-        self.assertIn("no ", rc_state_hook.remove_hook("/r"))  # no-settings-file branch
+        self.assertIn("no ", rc_state_hook.remove_hook())  # no-settings-file branch
+
+    def test_a_hook_of_the_users_own_in_the_same_entry_stays(self):
+        keep(self, (rc_state_hook, "SETTINGS"))
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, True)
+        settings = Path(d, "settings.json")
+        rc_state_hook.SETTINGS = str(settings)
+        own = {"type": "command", "command": "say done"}
+        ours = {"type": "command", "command": rc_state_hook.hook_command("/r")}
+        settings.write_text(
+            json.dumps({"hooks": {"Stop": [{"matcher": "", "hooks": [own, ours]}]}})
+        )
+        rc_state_hook.remove_hook()
+        self.assertEqual(
+            json.loads(settings.read_text()),
+            {"hooks": {"Stop": [{"matcher": "", "hooks": [own]}]}},
+        )
+
+    def test_a_command_that_only_names_the_script_is_the_users(self):
+        keep(self, (rc_state_hook, "SETTINGS"))
+        settings = self.tmp / "settings.json"
+        rc_state_hook.SETTINGS = str(settings)
+        own = [
+            "~/bin/my_rc_state_hook.py --notify",
+            "afplay done.aiff; python3 /old/rc_state_hook.py",
+            "tail -1 ~/logs/rc_state_hook.py.log",
+            '[ -n "$RC_REMOTE" ] && python3 /r/my_rc_state_hook.py; true',
+        ]
+        entry = [{"type": "command", "command": c} for c in own]
+        hooks = {"Stop": [{"hooks": [*entry, {"type": "prompt", "command": None}]}]}
+        settings.write_text(json.dumps({"hooks": hooks}))
+        rc_state_hook.install_hook("/r")
+        rc_state_hook.remove_hook()
+        self.assertEqual(json.loads(settings.read_text()), {"hooks": hooks})
+
+    def test_settings_that_cannot_be_written_stay_as_they_were(self):
+        keep(self, (rc_state_hook, "SETTINGS"))
+        real = self.tmp / "dotfiles.json"
+        real.write_text('{"model": "opus"}')
+        real.chmod(0o600)
+        link = self.tmp / "settings.json"
+        link.symlink_to(real)
+        rc_state_hook.SETTINGS = str(link)
+        with (
+            mock.patch.object(os, "replace", side_effect=OSError("disk full")),
+            self.assertRaises(OSError),
+        ):
+            rc_state_hook.install_hook("/r")
+        self.assertEqual(real.read_text(), '{"model": "opus"}')
+        self.assertEqual({p.name for p in self.tmp.iterdir()}, {real.name, link.name})
+        rc_state_hook.install_hook("/r")
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(json.loads(real.read_text())["model"], "opus")
+        self.assertEqual(real.stat().st_mode & 0o777, 0o600)
+
+    def test_the_hook_runs_from_a_folder_with_a_space(self):
+        repo = self.tmp / "my 'rc'"
+        repo.mkdir()
+        (repo / "rc_state_hook.py").write_text("print('ran')")
+        env = {"PATH": os.environ["PATH"], "RC_REMOTE": "rc-x"}
+        out = subprocess.run(
+            ["sh", "-c", rc_state_hook.hook_command(str(repo))],
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        self.assertEqual((out.stdout, out.stderr), ("ran\n", ""))
 
     def test_hook_merge_tolerates_bad_and_unrelated_settings(self):
         # robustness the panel flagged: empty/malformed settings.json, and a non-list value
@@ -221,7 +289,7 @@ class HookTest(unittest.TestCase):
         s["hooks"]["Stop"] = "not-a-list"
         s["hooks"]["WeirdEvent"] = "not-a-list"
         Path(rc_state_hook.SETTINGS).write_text(json.dumps(s))
-        rc_state_hook.remove_hook("/r")  # must not raise
+        rc_state_hook.remove_hook()  # must not raise
         s2 = json.loads(Path(rc_state_hook.SETTINGS).read_text())
         self.assertFalse(
             any(
@@ -236,9 +304,10 @@ class HookTest(unittest.TestCase):
         self.assertEqual(
             s2["hooks"].get("WeirdEvent"), "not-a-list"
         )  # unrelated untouched
-        # malformed JSON: leave it, report it — never clobber or crash
+        # malformed JSON: leave it and fail, so uninstall.sh can say the hook is still there
         Path(rc_state_hook.SETTINGS).write_text("{bad json")
-        self.assertIn("could not parse", rc_state_hook.remove_hook("/r"))
+        with self.assertRaises(ValueError):
+            rc_state_hook.remove_hook()
         self.assertEqual(Path(rc_state_hook.SETTINGS).read_text(), "{bad json")
 
     def test_unknown_event_fails_loud(self):
@@ -410,6 +479,58 @@ class HealthcheckTest(unittest.TestCase):
         # the ntfy/webhook phone push fired
         self.assertIn("http://ntfy.example/rc", pushed)
 
+    def test_a_push_that_cannot_be_sent_is_logged_and_the_watchdog_goes_on(self):
+        keep(
+            self,
+            (rc_healthcheck.platform, "system"),
+            (rc_healthcheck.shutil, "which"),
+            (rc_healthcheck, "NOTIFY_URL"),
+            (rc_healthcheck.urllib.request, "urlopen"),
+        )
+        rc_healthcheck.platform.system = lambda: "Linux"
+        rc_healthcheck.shutil.which = lambda n: None
+
+        def refuse(req, timeout=None):
+            raise http.client.RemoteDisconnected("gone")
+
+        def silent(req, timeout=None):
+            raise TimeoutError  # which has no text of its own
+
+        for url, opener, said in (
+            (
+                "ntfy.sh/topic",
+                rc_healthcheck.urllib.request.urlopen,
+                "unknown url type",
+            ),
+            ("http://ntfy.example/rc", refuse, "gone"),
+            ("http://ntfy.example/rc", silent, "TimeoutError"),
+        ):
+            rc_healthcheck.NOTIFY_URL = url
+            rc_healthcheck.urllib.request.urlopen = opener
+            with redirect_stdout(io.StringIO()) as out:
+                rc_healthcheck.notify("t", "m")
+            self.assertRegex(out.getvalue(), f"phone push failed: .*{said}")
+
+    def test_one_slow_login_check_is_no_problem_and_two_are(self):
+        keep(
+            self,
+            (rc_healthcheck, "notify"),
+            (rc_healthcheck, "check_disk"),
+            (rc_healthcheck, "check_launcher"),
+            (rc_healthcheck, "auth_status"),
+        )
+        rc_healthcheck.check_disk = lambda: None
+        rc_healthcheck.check_launcher = lambda: "testbuild"
+        notes = []
+        rc_healthcheck.notify = lambda title, msg: notes.append(title)
+        slow, good = ("unknown", "timed out"), ("ok", "me@x")
+        for answers, alerts in (([slow, good], 0), ([slow, slow], 1)):
+            notes.clear()
+            rc_healthcheck.auth_status = lambda timeout, a=iter(answers): next(a)
+            with redirect_stdout(io.StringIO()):
+                rc_healthcheck.main()
+            self.assertEqual(len(notes), alerts, answers)
+
     def test_main_notifies_only_on_login_problem(self):
         # isolate the login path from the disk/liveness probes main() now also runs, so this
         # test asserts only the auth notification it names (else it hits real disk + network)
@@ -441,8 +562,10 @@ class HealthcheckTest(unittest.TestCase):
         rc_healthcheck.os.statvfs = lambda p: SimpleNamespace(
             f_frsize=1, f_bavail=1 * 1024**3
         )
-        rc_healthcheck.check_disk()
+        with redirect_stdout(io.StringIO()) as out:
+            rc_healthcheck.check_disk()
         self.assertTrue(notes)  # 1 GiB < 5 GiB floor -> alert (per probed path)
+        self.assertIn("1.0 GiB free", out.getvalue())  # and the log says so too
         notes.clear()
         rc_healthcheck.os.statvfs = lambda p: SimpleNamespace(
             f_frsize=1, f_bavail=50 * 1024**3

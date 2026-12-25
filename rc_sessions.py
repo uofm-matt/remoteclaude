@@ -14,7 +14,6 @@ import html
 import os
 import re
 import shlex
-import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -244,22 +243,10 @@ def _spawn(sess: str, proj: str, cmd: list[str], env_opts: list[str]) -> str:
     dies within ~2s on any startup error — untrusted dir, expired login, or
     nothing to --continue — taking its tmux session with it; remain-on-exit
     holds the dead pane so death_reason can read WHY."""
-    # raw subprocess.run so new-session stderr hits the log; nonzero = name taken, bail
-    if subprocess.run(
-        [
-            rc_tmux.TMUX,
-            "new-session",
-            "-d",
-            "-s",
-            sess,
-            *env_opts,
-            shlex.join(cmd),
-            # in the same call, so a command that exits at once still leaves its pane to read
-            *(";", "set-option", "-t", rc_tmux.pane(sess), "remain-on-exit", "on"),
-        ],
-        cwd=cfg.project_dir(proj),  # not -c, in which tmux expands a #
-        check=False,
-    ).returncode:
+    folder = cfg.project_dir(proj)
+    # in the same call, so a command that exits at once still leaves its pane to read
+    keep = (";", "set-option", "-t", rc_tmux.pane(sess), "remain-on-exit", "on")
+    if not rc_tmux.new_session(folder, "-s", sess, *env_opts, shlex.join(cmd), *keep):
         return "tmux new-session failed"
     time.sleep(3)
     if _pane_dead(sess):

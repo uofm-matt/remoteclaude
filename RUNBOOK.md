@@ -111,7 +111,7 @@ System Settings → Users & Groups → temporary auto-login; optionally General 
 Sharing → Remote Login.
 
 On the phone: open `http://<mac-lan-ip>:8787/?token=<token>` (the install
-script prints the full URL), then **Add to Home Screen**.
+script prints the address, with `<token>` where the token goes), then **Add to Home Screen**.
 
 ### HTTPS for the Android app (macOS)
 
@@ -155,7 +155,7 @@ if the session is somehow still there; on a
 archived, thread still resumable). The list is banded Pinned, Live, Recent and All, each
 collapsible; Recent leaves out anything already Live, and pins, recents and collapsed
 state live in localStorage. The header's "launch on" dropdown picks the model for the next
-launch (default Sonnet 5.5, the pin).
+launch (default Sonnet 5.6, the pin).
 
 To start a brand-new project, type a name that matches nothing: a dashed
 **＋ create & start** row appears (or just press Enter). It makes the folder under
@@ -232,8 +232,13 @@ persists them to `~/.config/rc-launcher/settings.json` (`RC_LAUNCHER_SETTINGS_FI
 - Once a switch has been written from the phone, its off state is the plain default
   (continue / same-dir), so the non-default env values `RC_RESUME=off` and
   `RC_SPAWN=session|worktree` stop being reachable from then on.
-- `RC_TAKEOVER` is retired: nothing reads it. `install.sh` still writes it into the
-  service file, where it has no effect.
+- `RC_MODEL` — the pin for launches that name no model. Given at install time it stays in the
+  service file; without it the launcher uses its own default, which moves with new models.
+  An empty one means no `--model` at all. To go back to the default, delete it from the
+  service file and run `./install.sh`.
+- A re-run of `./install.sh` keeps these settings, the port, the folders and the binaries as
+  the installed service has them, unless you give one again. It writes the service file anew,
+  so a variable you added there by hand is lost.
 
 Resume applies to `same-dir` spawn (the default); `RC_SPAWN=worktree`/`session` always
 launch fresh, since those modes are isolated by design. The liveness check and the
@@ -263,7 +268,8 @@ the desk side. Both are opt-in — nothing sources them for you:
   to the running tmux session (one conversation, phone and desk both driving it),
   **take over** (close the remote session the way `stop()` does — double Ctrl-C so it
   deregisters from the relay and flushes its transcript — then resume the thread at the
-  desk), a **separate fresh** session, or quit.
+  desk, which takes a wrapper that resumes: with the minimal one below, run
+  `claude --continue`), a **separate fresh** session, or quit.
 
 Minimal wiring, if `claude` isn't already a function in your `~/.zshrc` / `~/.bashrc`:
 

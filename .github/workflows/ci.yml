@@ -28,13 +28,35 @@ jobs:
         run: bandit -c pyproject.toml -q -r . --severity-level medium
       - name: Tests + coverage floor (aggregate and per-file)
         run: |
-          coverage run --source=rc_claude,rc_settings,rc_state,rc_templates,rc_tmux,rc_config,rc_desk,rc_git,rc_sessions,rc_share,rc_launcher,rc_page,rc_files_page,rc_status,rc_state_hook,rc_healthcheck,rc_guard,rc_http,rc_paths,rc_trust -m unittest discover -s tests -t .
+          coverage run -m unittest discover -s tests -t .
           coverage report --fail-under=90
           coverage json -q -o coverage.json
           python review/coverage_floor.py 90
+      - name: Shell scripts
+        run: shellcheck --severity=warning *.sh android/*.sh
       - name: JS upload-policy tests
         # quoted glob: node expands it itself; bare directory args were dropped in newer node
         run: node --test 'tests/js/*.test.cjs'
+
+  macos:
+    # The launcher's home. Linux has none of launchd, lsof, /bin/bash 3.2 and a disk that ignores
+    # case, and the tests skip or stub what is not there.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+      - run: pip install tzdata openapi-spec-validator
+      - run: brew install tmux
+      - name: Python tests
+        run: python3 -m unittest discover -s tests -t .
+      - name: Go tests
+        working-directory: go
+        run: go test ./...
 
   go:
     # The Go server must pass the same HTTP contract as the Python one (api/current.yaml).
