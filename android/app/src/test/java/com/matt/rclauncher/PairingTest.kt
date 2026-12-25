@@ -1,7 +1,9 @@
 package com.matt.rclauncher
 
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class PairingTest {
@@ -12,6 +14,8 @@ class PairingTest {
         assertEquals("https://box.local:8788/", url(" box.local "))
         assertEquals("https://10.0.0.5:8788/", url("10.0.0.5"))
         assertEquals("https://10.0.0.5:9000/", url("10.0.0.5:9000"))
+        assertEquals("https://[fd00::1]:8788/", url("[fd00::1]"))
+        assertEquals("https://[fd00::1]:9000/", url("[fd00::1]:9000"))
     }
 
     @Test fun aFullAddressIsKept() {
@@ -30,7 +34,23 @@ class PairingTest {
         assertNull(url("https://box.local:8787/?token=x"))
         assertNull(url("https://box.local/files"))
         assertNull(url("https://me@box.local"))
+        assertNull(url("https://:pw@box.local"))
+        assertNull(url("https://box.local:9000#x"))
+        assertNull(url("https://box.local:99999"))
+        assertNull(url("https://"))
         assertNull(url("not a host"))
+    }
+
+    @Test fun anAddressReadsBackAsTheSameServer() {
+        for (text in listOf("box.local:443", "box.local", "[fd00::1]:443")) {
+            val server = serverUrl(text)!!
+            assertEquals(server, serverUrl(Pairing(server, "").address))
+        }
+    }
+
+    @Test fun aPairingIsNeverPlainHttpAndDoesNotShowItsToken() {
+        assertThrows(IllegalArgumentException::class.java) { Pairing("http://box.local:8787".toHttpUrl(), "secret") }
+        assertEquals("https://box.local:8788", Pairing(serverUrl("box.local")!!, "secret").toString())
     }
 
     @Test fun aTokenIsTakenWholeOrNotAtAll() {

@@ -78,19 +78,22 @@ Studio.
   APK lands at `app/build/outputs/apk/debug/app-debug.apk`.
 - **After changing a dependency:** `gradle/verification-metadata.xml` holds the checksum of
   every library and plugin, and a build stops at one it does not list. Write them again on
-  Linux, which is where CI builds, and read the diff:
+  Linux, which is where CI builds, and read the diff. The empty Gradle home matters: a filled
+  one leaves out files that a clean machine still has to fetch.
   ```sh
-  gradle --write-verification-metadata sha256 testDebugUnitTest assembleDebug
+  gradle -g "$(mktemp -d)" --write-verification-metadata sha256 testDebugUnitTest assembleDebug assembleRelease
   ```
+  On a Mac or Windows the build also needs that system's own `aapt2`, which the list does not
+  have. Run the same command there first, and do not commit the result.
 
 ### The API client
 
-Each build generates the Kotlin client from `api/v1.yaml` (`generateClient` in
-`app/build.gradle.kts`), so nothing generated is checked in. `Server.kt` wraps it, adds the two
-calls that stream a file, and turns every failure into one kind of error.
-`./android/contract-test.sh` runs it against a real Go server in the contract suite's sealed
-world, and so does CI, also when only `api/v1.yaml` or `go/` changes. The app does not use the
-client yet.
+Each build generates the Kotlin types from `api/v1.yaml` (`generateTypes` in
+`app/build.gradle.kts`), so nothing generated is checked in. `Server.kt` holds the ten requests,
+streams files, ends a request when its coroutine is cancelled, and turns every failure into one
+kind of error. `./android/contract-test.sh` runs it against a real Go server in the contract
+suite's sealed world, and so does CI, also when only `api/v1.yaml` or `go/` changes.
+`ServerAnswersTest` covers answers that server never gives. The app does not use the client yet.
 
 `minSdk` is 29 (Android 10), which keeps `/files` downloads permission-free.
 
@@ -136,5 +139,5 @@ Mac's LAN IP. The Mac still runs no Tailscale.
   variable alone moves nothing: the app uses HTTPS once its URL is an `https://` one.
 - Tapping a file in `/files` downloads it (non-renderable files) or previews it
   (PDF/image), via `DownloadManager` with the auth cookie attached.
-- Libraries: OkHttp and kotlinx-serialization, which the generated client needs. The launcher
+- Libraries: OkHttp and kotlinx-serialization, for the API client. The launcher
   itself stays stdlib-only.
