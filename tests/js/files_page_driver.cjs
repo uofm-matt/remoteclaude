@@ -68,6 +68,10 @@ function page(opts = {}) {
         log.deletes++;
         return new Promise((r) => { log.releaseDelete = (status) => r({ ok: status < 300, status }); });
       }
+      if (!o) {  // a download, whose bytes never come
+        const reader = { read: () => new Promise(() => {}) };
+        return { ok: true, headers: { get: () => '1000' }, body: { getReader: () => reader } };
+      }
       return { ok: true, headers: { get: () => String(server.have[url] || 0) } };
     },
     document: {
@@ -99,7 +103,8 @@ function page(opts = {}) {
     closest: () => ({ remove() { removed.push(name); } }),
   });
   const del = (name) => ctx.del(row(name));
-  return { ctx, pick, upload, pull, view, del, removed, log, tap };
+  const download = (name) => ctx.download(row(name));
+  return { ctx, pick, upload, pull, view, del, download, removed, log, tap };
 }
 const file = (name, size, mtime = 1) => ({
   name, size, lastModified: mtime, slice: (a, b) => ({ size: b - a }),
@@ -153,6 +158,14 @@ const report = (name, v) => console.log(JSON.stringify({ name, ...v }));
     await run;
     report('pull_confirmed', pulled);
   }
+  {  // a batch that ends while a download runs
+    const p = page();
+    p.pick([file('a.bin', 1000)]);
+    const run = p.upload();
+    p.download('big.bin');
+    await run;
+    report('batch_ends_in_a_download', p.view());
+  }
   {  // a repeat, a name differing only in case, an empty file
     const p = page();
     p.pick([file('IMG.jpg', 1000), file('IMG.jpg', 1000), file('img.JPG', 2000, 2),
@@ -189,6 +202,14 @@ const report = (name, v) => console.log(JSON.stringify({ name, ...v }));
     p.del('old.txt');
     report('del_busy', p.view());
     await run;
+  }
+  {  // a pull or a delete while a download is collected would reload it away
+    const p = page();
+    p.download('big.bin');
+    await tick(5);
+    p.pull();
+    p.del('old.txt');
+    report('downloading', p.view());
   }
   {  // a DELETE that resolves after a batch ran and left a failure: drop the row, no reload
     const p = page({ confirm: true, failPut: (u) => u.endsWith('/b.bin') });

@@ -443,7 +443,9 @@ components:
         default_model: {type: string, description: The `id` in `models` that a launch uses when it names none. Always one of them.}
         projects:
           type: array
-          description: Every project, sorted by `id` in code point order.
+          description: |
+            Every project, sorted by `id` in code point order. One whose folder is gone is
+            listed for as long as its launcher session lives, so that it can be stopped.
           items: {$ref: "#/components/schemas/Project"}
     LoginState:
       type: string

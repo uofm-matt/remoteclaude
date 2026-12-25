@@ -9,6 +9,7 @@ the slow launches of a class run side by side.
 import contextlib
 import importlib.util
 import json
+import shutil
 import socket
 import subprocess
 import time
@@ -21,7 +22,7 @@ if missing := [m for m in NEEDS if not importlib.util.find_spec(m)]:
     raise unittest.SkipTest(f"needs {', '.join(missing)}")
 
 from tests.contract import spec
-from tests.contract.world import TOKEN, World
+from tests.contract.world import TALKING_ABOUT_DIALOGS, TOKEN, World
 
 HOUR_AGO = 3700
 SET_COOKIE = {
@@ -242,6 +243,20 @@ class Sessions(ContractCase):
         (w.project("late") / ".claude-late").touch()
         cls.desk = w.session("deskside")
         cls.ext = w.session("ext", remote=True)
+        w.project("asks")
+        cls.asks = w.session("asks", prompt="explain what --remote-control does")
+        (w.project("denied") / ".claude-dies").write_text(
+            "Error: 403 unauthorized host proxy.example\n"
+        )
+        (w.project("talks") / ".claude-says").write_text(
+            TALKING_ABOUT_DIALOGS.replace("Resume from summary", "Trust this folder?")
+        )
+        (w.project("wide") / ".claude-dies").write_text(
+            f"fatal: authors-site has no thread {'x' * 60}\n"
+        )
+        w.project("removed")
+        crashed = {"state": "working", "project": "plain", "ts": time.time()}
+        (w.states / "crashed.json").write_text(json.dumps(crashed))
 
         def launch(proj: str, **query: str) -> tuple[dict, float]:
             began = time.monotonic()
@@ -249,8 +264,12 @@ class Sessions(ContractCase):
             took = time.monotonic() - began
             return (reply.json if query.get("json") == "1" else reply), took
 
-        with ThreadPoolExecutor(4) as pool:
+        with ThreadPoolExecutor(8) as pool:
             jobs = {
+                "denied": pool.submit(launch, "denied", json="1"),
+                "talks": pool.submit(launch, "talks", json="1"),
+                "wide": pool.submit(launch, "wide", json="1"),
+                "removed": pool.submit(launch, "removed", json="1"),
                 "plain": pool.submit(launch, "plain", json="1"),
                 "named": pool.submit(launch, "grp/named", json="1", model="opus"),
                 "dies": pool.submit(launch, "dies", json="1"),
@@ -300,6 +319,46 @@ class Sessions(ContractCase):
         got, _ = self.got["dies"]
         self.assertEqual((got["status"], got["proj"]), ("failed", "dies"))
         self.assertNotIn("dies", self.status()["running"])
+
+    def test_the_line_it_died_with_is_kept_beside_the_guess(self):
+        got, _ = self.got["denied"]
+        self.assertIn("login expired", got["reason"])
+        self.assertIn("403 unauthorized host proxy.example", got["reason"])
+
+    def test_a_line_wider_than_the_pane_is_read_from_its_start(self):
+        # and a name that holds a login word is not a login problem
+        reason = self.got["wide"][0]["reason"]
+        self.assertTrue(reason.startswith("fatal: authors-site has no thread"), reason)
+
+    def test_a_thread_that_shows_a_dialogs_text_is_launched(self):
+        self.assertEqual(self.got["talks"][0]["status"], "launched")
+
+    def test_a_launch_forgets_what_a_crashed_session_said(self):
+        self.assertNotIn("plain", self.status()["states"])
+
+    def test_a_session_outlives_its_folder_and_can_still_be_stopped(self):
+        shutil.rmtree(self.world.projects / "removed")
+        self.assertIn("removed", self.status()["running"])
+        self.assertEqual(self.client.get("/launch", proj="removed").status, 404)
+        said = {"state": "working", "project": "removed", "ts": time.time()}
+        (self.world.states / "removed.json").write_text(json.dumps(said))
+        self.assertEqual(self.status()["states"]["removed"], "working")
+        got = self.outcome("/stop", json="1", proj="removed")
+        self.assertEqual(got, {"status": "stopped", "proj": "removed"})
+        self.assertNotIn("removed", self.status()["states"])
+
+    def test_a_tmux_session_of_another_shape_is_not_the_launchers(self):
+        for name in ("<img src=x>", "a+b+c"):
+            tmux = [self.world.tmux, "new-session", "-d", "-s", f"rc-{name}"]
+            subprocess.run([*tmux, "sleep 60"], env=self.world.env, check=True)
+            proj = name.replace("+", "/")
+            self.assertNotIn(proj, self.status()["running"])
+            self.assertEqual(self.client.get("/stop", proj=proj).status, 404)
+
+    def test_a_desk_session_whose_prompt_names_remote_control_is_left_alone(self):
+        self.assertIn("asks", self.status()["desk"])
+        self.assertEqual(self.outcome("/stop", json="1", proj="asks")["status"], "idle")
+        self.assertIsNone(self.asks.poll())
 
     def test_a_session_that_dies_within_the_wait_is_a_failure_too(self):
         got, _ = self.got["late"]

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -101,6 +102,8 @@ func (s *Server) gitInit(path string) {
 	_ = cmd.Run()
 }
 
+var snapWait = 30 * time.Second // for all of a snapshot
+
 // snapshot is the opt-in (RC_SNAPSHOT) non-destructive checkpoint before a remote turn can
 // touch the tree: the current tree and index parked as a stash commit under
 // refs/rc-snapshots/. Recover with `git stash apply <ref>`. "" when off, clean or not a repo.
@@ -109,19 +112,40 @@ func (s *Server) snapshot(proj string) string {
 		return ""
 	}
 	path := s.projectDir(proj)
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second) // a stalled mount must not hold a launch
+	ctx, cancel := context.WithTimeout(context.Background(), snapWait) // a stalled mount must not hold a launch
 	defer cancel()
-	if _, err := s.git(ctx, path, "rev-parse", "--is-inside-work-tree"); err != nil {
+	failed := func(out string, err error) string { // no ref was made, so none is reported
+		said := err.Error()
+		var exit *exec.ExitError
+		if ctx.Err() != nil {
+			said = "git did not finish in " + snapWait.String()
+		} else if errors.As(err, &exit) {
+			said = strings.TrimSpace(string(exit.Stderr) + out) // it names a merge's files on standard output
+		}
+		logEvent("snap", proj, "failed: "+said)
 		return ""
 	}
+	if out, err := s.git(ctx, path, "rev-parse", "--is-inside-work-tree"); err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && strings.Contains(string(exit.Stderr), "not a git repository (or any") { // of its parents either
+			// only here: after a git that timed out this could wait on the same disk
+			if _, err := os.Lstat(filepath.Join(path, ".git")); err != nil {
+				return "" // and not a damaged one
+			}
+		}
+		return failed(out, err)
+	}
 	sha, err := s.git(ctx, path, "stash", "create")
+	if err != nil {
+		return failed(sha, err)
+	}
 	sha = strings.TrimSpace(sha)
-	if err != nil || sha == "" {
+	if sha == "" {
 		return ""
 	}
 	ref := "refs/rc-snapshots/" + proj + "/" + strconv.FormatInt(time.Now().Unix(), 10)
-	if _, err := s.git(ctx, path, "update-ref", "-m", "rc-snapshot "+proj, ref, sha); err != nil {
-		return "" // no ref was made, so none is reported as a checkpoint
+	if out, err := s.git(ctx, path, "update-ref", "-m", "rc-snapshot "+proj, ref, sha); err != nil {
+		return failed(out, err)
 	}
 	return ref
 }

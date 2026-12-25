@@ -18,6 +18,8 @@ import subprocess
 import threading
 import time
 
+from rc_paths import NAME_RE
+
 # RC_TMUX_BIN wins, then whatever is on PATH (the desk case), then Homebrew's path: the
 # service's minimal launchd PATH has no /opt/homebrew/bin, so `tmux` alone isn't found there.
 TMUX = os.environ.get("RC_TMUX_BIN") or shutil.which("tmux") or "/opt/homebrew/bin/tmux"
@@ -51,15 +53,17 @@ def has_session(sess: str) -> bool:
 
 
 def running() -> set[str]:
-    """The projects with a live rc-* session, by name."""
+    """The projects with a live rc-* session, by name. A session of another shape is not the
+    launcher's, and its name would go into the page."""
     try:
         out = tmux("list-sessions", "-F", "#{session_name}").stdout
     except FileNotFoundError:  # tmux not installed yet; status is non-essential
         return set()
+    names = (s.removeprefix("rc-") for s in out.splitlines() if s.startswith("rc-"))
     return {
-        line.removeprefix("rc-").replace("+", "/")
-        for line in out.splitlines()
-        if line.startswith("rc-")
+        name.replace("+", "/")
+        for name in names
+        if name.count("+") < 2 and all(NAME_RE.match(p) for p in name.split("+"))
     }
 
 

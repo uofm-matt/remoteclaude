@@ -98,14 +98,13 @@ type v1Facts struct {
 // when the command names none.
 func (s *Server) v1Launchers() map[string]string {
 	out := map[string]string{}
-	res := s.tmux("list-panes", "-a", "-F", "#{session_name} #{pane_start_command}")
+	res := s.tmux("list-panes", "-a", "-F", "#{session_name}:#{pane_start_command}")
 	for _, line := range strings.Split(res.out, "\n") {
-		name, cmd, _ := strings.Cut(line, " ")
-		proj, ok := strings.CutPrefix(name, "rc-")
+		name, cmd, _ := strings.Cut(line, ":") // which tmux takes out of a session's name
+		proj, ok := sessionProject(name)
 		if !ok {
 			continue
 		}
-		proj = strings.ReplaceAll(proj, "+", "/")
 		if _, seen := out[proj]; !seen {
 			out[proj] = ""
 		}
@@ -280,6 +279,12 @@ func (s *Server) v1Status(w http.ResponseWriter, r *http.Request, q url.Values) 
 	}
 	f := s.v1Gather(ids, true, deadline)
 	body.Login = f.login
+	for proj := range f.launchers { // one whose folder is gone still has a session to stop
+		if !body.Truncated && !contains(ids, proj) {
+			ids = append(ids, proj)
+		}
+	}
+	sort.Strings(ids)
 	body.Projects = make([]v1Project, len(ids))
 	for i, id := range ids {
 		body.Projects[i] = f.project(id)

@@ -87,7 +87,8 @@ type launchBody struct {
 func launchFailure(reason string) string {
 	switch {
 	case strings.HasPrefix(reason, "login expired"):
-		return "Claude looks logged out. Run claude /login on the computer."
+		_, said, _ := strings.Cut(reason, saidMark)
+		return "Claude looks logged out. Run claude /login on the computer. It said: " + said
 	case reason == "":
 		return "the session did not start"
 	}
@@ -153,7 +154,8 @@ func (s *Server) v1Stop(w http.ResponseWriter, r *http.Request, q url.Values) {
 		s.problem(w, r, 400, "project is a string and kind is launcher or desk", false)
 		return
 	}
-	if !contains(s.projects(), proj) {
+	// a session outlives its project's folder, and must still be closable
+	if !contains(s.projects(), proj) && (kind != "launcher" || !s.runningSessions()[proj]) {
 		s.problem(w, r, 404, "no such project", false)
 		return
 	}
@@ -179,6 +181,9 @@ func (s *Server) v1StopKind(proj, kind string) (changed, left bool) {
 			return false, false
 		}
 		stopped := s.gracefulStop(sess, time.Duration(s.cfg.StopWait*float64(time.Second)))
+		if stopped {
+			s.forgetStates(proj)
+		}
 		s.st().desk.invalidate()
 		return stopped, !stopped
 	}
@@ -208,7 +213,7 @@ func (s *Server) v1CreateProject(w http.ResponseWriter, r *http.Request, q url.V
 		s.problem(w, r, 400, "name starts with a letter or digit, then letters, digits, dash or underscore, at most 255", false)
 		return
 	}
-	if s.cfg.Groups[name] || s.configuredRootLabels()[name] {
+	if s.cfg.Groups[name] || s.configuredRootLabels()[strings.ToLower(name)] {
 		s.problem(w, r, 409, name+" is a category or a root, not a project", false)
 		return
 	}

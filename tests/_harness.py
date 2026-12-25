@@ -25,6 +25,7 @@ import rc_config
 import rc_desk
 import rc_git
 import rc_settings
+import rc_http
 import rc_launcher
 import rc_sessions
 from pathlib import Path
@@ -144,6 +145,11 @@ def spawn_ok():
     return {"has-session": proc(returncode=1), "pane_dead": proc(stdout="0\n")}
 
 
+def launched_command(new_session):
+    """What a `tmux new-session ... ; set-option ...` call tells the shell to run."""
+    return new_session[new_session.index(";") - 1]
+
+
 def env(tc, **values):
     """Set process env vars for the duration of tc. patch.dict restores what was there
     before (rather than deleting the key), so a preset RC_SNAPSHOT survives the test."""
@@ -153,10 +159,10 @@ def env(tc, **values):
 
 
 def serve(tc):
-    """Start a loopback rc_launcher.Server on an ephemeral port for tc and register its
+    """Start a loopback rc_http.Server on an ephemeral port for tc and register its
     shutdown; returns the bound port. Uses Server (not raw ThreadingHTTPServer) so a client RST
     in a test doesn't dump a framework traceback into the test output."""
-    srv = rc_launcher.Server(("127.0.0.1", 0), rc_launcher.Handler)
+    srv = rc_http.Server(("127.0.0.1", 0), rc_launcher.Handler)
     # poll_interval: shutdown() waits out one poll, and 33 tests each paid the 0.5s default
     threading.Thread(
         target=lambda: srv.serve_forever(poll_interval=0.05), daemon=True
@@ -229,7 +235,14 @@ class MockedToolsCase(unittest.TestCase):
 
     def _run(self, cmd, **kw):
         self.calls.append(cmd)
-        return respond(cmd, self.desk, self.responses)
+        if "new-session" in cmd:
+            self.started_in = kw["cwd"]
+        done = respond(cmd, self.desk, self.responses)
+        if kw.get("check") and done.returncode:
+            raise subprocess.CalledProcessError(
+                done.returncode, cmd, done.stdout, done.stderr
+            )
+        return done
 
     def _kill(self, pid, sig):
         self.killed.append((pid, sig))

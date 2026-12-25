@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 )
 
 // nameRE: a project name starts alphanumeric (no dot, so rc-<name>.pane stays targetable; no
@@ -26,18 +27,23 @@ func realpathFull(p string) string {
 	if err != nil {
 		return p
 	}
-	return resolveExisting(abs)
+	if real, ok := resolvePath(abs); ok {
+		return real
+	}
+	return abs
 }
 
-func resolveExisting(abs string) string {
-	if r, err := filepath.EvalSymlinks(abs); err == nil {
-		return r
+// realDir is realpathFull, in the case the disk has. macOS takes a folder typed in any case,
+// while lsof reports the disk's own: a session in it matched nothing, so a launch started a
+// second one beside it.
+func realDir(p string) string {
+	p = realpathFull(p)
+	// O_DIRECTORY, because opening a named pipe waits for a writer
+	if f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_DIRECTORY, 0); err == nil {
+		defer f.Close()
+		return diskPath(f, p)
 	}
-	up := filepath.Dir(abs)
-	if up == abs {
-		return abs
-	}
-	return filepath.Join(resolveExisting(up), filepath.Base(abs))
+	return p
 }
 
 func dirExists(p string) bool {
@@ -127,7 +133,7 @@ func (s *Server) extraRoots() []rootEntry {
 	var out []rootEntry
 	seen := map[string]bool{}
 	for _, raw := range s.rootLines() {
-		path := realpathFull(strings.TrimSpace(raw))
+		path := realDir(strings.TrimSpace(raw))
 		label := filepath.Base(path)
 		if !nameRE.MatchString(label) || s.cfg.Groups[label] || seen[label] ||
 			s.forbiddenRoot(path) || !dirExists(path) || dirExists(filepath.Join(s.cfg.Parent, label)) {
@@ -149,10 +155,11 @@ func rootsMap(rs []rootEntry) map[string]string {
 
 // configuredRootLabels: basenames of every root the config names, even an invalid one (a
 // down mount), so create cannot make PARENT/<label> and shadow a root that is only offline.
+// In lower case: on a disk that ignores case, a project in any case takes the label's place.
 func (s *Server) configuredRootLabels() map[string]bool {
 	out := map[string]bool{}
 	for _, r := range s.rootLines() {
-		out[filepath.Base(realpathFull(strings.TrimSpace(r)))] = true
+		out[strings.ToLower(filepath.Base(realDir(strings.TrimSpace(r))))] = true
 	}
 	return out
 }
@@ -166,7 +173,7 @@ func (s *Server) addRootPath(raw string) (string, string) {
 	if raw == "" {
 		return "badpath", "empty path"
 	}
-	path := realpathFull(raw)
+	path := realDir(raw)
 	if s.forbiddenRoot(path) || !dirExists(path) {
 		return "badpath", "not a usable directory (or a forbidden/overlapping location)"
 	}
@@ -196,10 +203,14 @@ func (s *Server) addRootPath(raw string) (string, string) {
 		}
 	}
 	var existing []json.RawMessage
-	if b, err := os.ReadFile(s.cfg.RootsFile); err == nil {
-		if json.Unmarshal(b, &existing) != nil {
-			existing = nil
+	b, err := os.ReadFile(s.cfg.RootsFile)
+	if err == nil && len(bytes.TrimSpace(b)) > 0 {
+		if err = json.Unmarshal(b, &existing); err == nil && existing == nil {
+			err = errors.New("null") // which unmarshals into a slice without a word
 		}
+	}
+	if err != nil && !errors.Is(err, fs.ErrNotExist) { // writing over it would lose the roots it names
+		return "failed", s.cfg.RootsFile + " does not read as a list of folders: " + err.Error()
 	}
 	pb, _ := json.Marshal(path)
 	existing = append(existing, pb)
@@ -207,7 +218,8 @@ func (s *Server) addRootPath(raw string) (string, string) {
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	_ = enc.Encode(existing)
-	if err := writeAtomic(s.cfg.RootsFile, "roots.", bytes.TrimRight(buf.Bytes(), "\n")); err != nil {
+	// a linked file stays a link
+	if err := writeAtomic(realpathFull(s.cfg.RootsFile), "roots.", bytes.TrimRight(buf.Bytes(), "\n")); err != nil {
 		return "failed", err.Error()
 	}
 	return "added", ""
@@ -311,7 +323,7 @@ func (s *Server) createProject(proj string) (string, string) {
 		return "badname", proj + " is a category"
 	}
 	// a root label, even of a down root, is not a flat project
-	if s.configuredRootLabels()[proj] {
+	if s.configuredRootLabels()[strings.ToLower(proj)] {
 		return "badname", proj + " is a root label"
 	}
 	path := s.projectDir(proj)
@@ -325,6 +337,7 @@ func (s *Server) createProject(proj string) (string, string) {
 		return "failed", err.Error()
 	}
 	s.gitInit(path)
+	s.st().git.invalidate() // a poll in between saw a folder that was no repo yet
 	if err := os.WriteFile(filepath.Join(path, "CLAUDE.md"), []byte("# "+proj+"\n"), 0o666); err != nil {
 		return "failed", err.Error()
 	}

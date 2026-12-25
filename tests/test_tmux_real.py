@@ -90,10 +90,23 @@ time.sleep(30)
         self._wait(lambda: got.exists())
 
     def test_startup_death_reports_its_reason(self):
-        cmd = ["sleep 1; echo please trust this folder; exit 1"]
+        cmd = ["sh", "-c", "sleep 1; echo please trust this folder; exit 1"]
         self.assertEqual(
-            rc_sessions._spawn("rc-alpha", "alpha", cmd, []), "untrusted dir"
+            rc_sessions._spawn("rc-alpha", "alpha", cmd, []),
+            "untrusted dir; it said: please trust this folder",
         )
+
+    def test_a_command_that_exits_at_once_leaves_its_reason(self):
+        # on a fast machine it was gone before the next tmux call could ask for its pane
+        tmux = rc_tmux.tmux
+
+        def later(*args):
+            time.sleep(0.3)
+            return tmux(*args)
+
+        cmd = ["sh", "-c", "echo boom; exit 1"]
+        with unittest.mock.patch.object(rc_tmux, "tmux", later):
+            self.assertEqual(rc_sessions._spawn("rc-alpha", "alpha", cmd, []), "boom")
 
     def test_dead_launch_is_not_covered_by_a_longer_named_sibling(self):
         self.assertEqual(

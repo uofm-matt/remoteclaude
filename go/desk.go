@@ -4,6 +4,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -67,6 +69,45 @@ func splitWS(s string, n int) []string {
 	return out
 }
 
+// isRemote: whether a claude command line, as ps prints it, is a remote-control server, by the
+// option (--remote-control or --rc) or the subcommand. ps joins the arguments with spaces, so a
+// prompt or an option's value that only mentions the words looks much the same, and a plain stop
+// would kill that desk session. The words therefore count only behind options known to end before
+// them, and the subcommand only with nothing or an option behind it. Every other doubt ends as a
+// desk session, which stays. A prompt that starts just like the subcommand ("rc --help says ...")
+// is taken for it: ps shows no difference.
+func isRemote(command string) bool {
+	args := strings.Fields(command)
+	// a claude that is a script runs as its interpreter's argument: /bin/sh /x/claude --model ...
+	program := slices.IndexFunc(args, func(w string) bool { return filepath.Base(w) == "claude" })
+	args = args[min(max(program, 0)+1, len(args)):]
+	for i := 0; i < len(args); i++ {
+		name, _, _ := strings.Cut(args[i], "=")
+		switch {
+		case name == "--remote-control" || name == "--rc":
+			return true
+		case oneWordValue[args[i]]:
+			i++
+		case !oneWordValue[name] && !noValue[name]:
+			after := strings.Join(args[i+1:], " ")
+			return (args[i] == "remote-control" || args[i] == "rc") && nothingOrOption.MatchString(after)
+		}
+	}
+	return false
+}
+
+var nothingOrOption = regexp.MustCompile(`^($|--?[a-z])`)
+
+// oneWordValue: options whose value is always there and never holds a space.
+var oneWordValue = map[string]bool{
+	"--model": true, "--fallback-model": true, "--permission-mode": true, "--effort": true, "--session-id": true,
+}
+
+// noValue: options without one.
+var noValue = map[string]bool{
+	"--continue": true, "-c": true, "--fork-session": true, "--dangerously-skip-permissions": true, "--verbose": true,
+}
+
 func procCwds(pids []string) map[string]string {
 	cwds := map[string]string{}
 	var unread []string
@@ -113,10 +154,10 @@ func scanClaudes() []claudeProc {
 	if len(pids) == 0 {
 		return nil
 	}
-	isRemote := map[string]bool{}
+	remote := map[string]bool{}
 	for _, ln := range strings.Split(runTool(ps, "-ww", "-o", "pid=", "-o", "command=", "-p", strings.Join(pids, ",")), "\n") {
 		if f := splitWS(ln, 2); len(f) == 2 {
-			isRemote[f[0]] = strings.Contains(f[1], "remote-control")
+			remote[f[0]] = isRemote(f[1])
 		}
 	}
 	cwds := procCwds(pids)
@@ -131,9 +172,9 @@ func scanClaudes() []claudeProc {
 			continue
 		}
 		kind := kindUnknown
-		if remote, listed := isRemote[pid]; listed {
+		if rc, listed := remote[pid]; listed {
 			kind = kindDesk
-			if remote {
+			if rc {
 				kind = kindRemote
 			}
 		}
