@@ -1,12 +1,6 @@
 package com.matt.rclauncher
 
-import com.matt.rclauncher.api.apis.FilesApi
-import com.matt.rclauncher.api.apis.LauncherApi
-import com.matt.rclauncher.api.infrastructure.ClientError
-import com.matt.rclauncher.api.infrastructure.ClientException
-import com.matt.rclauncher.api.infrastructure.Serializer
-import com.matt.rclauncher.api.infrastructure.ServerError
-import com.matt.rclauncher.api.infrastructure.ServerException
+import com.matt.rclauncher.api.infrastructure.OffsetDateTimeAdapter
 import com.matt.rclauncher.api.models.Folder
 import com.matt.rclauncher.api.models.LaunchRequest
 import com.matt.rclauncher.api.models.NewProject
@@ -17,24 +11,41 @@ import com.matt.rclauncher.api.models.Status
 import com.matt.rclauncher.api.models.StopRequest
 import com.matt.rclauncher.api.models.Upload
 import java.io.IOException
+import java.time.DateTimeException
+import java.time.OffsetDateTime
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLSocketFactory
 import javax.net.ssl.X509TrustManager
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.modules.SerializersModule
 import okhttp3.ConnectionSpec
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import okhttp3.TlsVersion
 import okio.BufferedSink
 
-/** A request that did not do what was asked. The message is for a person. [status] is the
- *  server's answer, or null when there was none, which is the only case worth a retry. */
+/** A request that did not do what was asked. The message is for a person. [status] is what
+ *  the server answered, or null when no whole answer came. */
 internal class ServerProblem(val status: Int?, message: String, cause: Throwable? = null) :
     IOException(message, cause)
+
+/** The phone's side of a transfer failed: a file that cannot be read, a full disk. The caller's
+ *  own reading and writing throws it, so that it is not taken for a lost connection. */
+internal class PhoneProblem(message: String, cause: Throwable? = null) : IOException(message, cause)
 
 /** HTTPS as the server speaks it, TLS 1.3 and HTTP/1.1. No plain HTTP: OkHttp then refuses an
  *  http address before anything is sent. */
@@ -55,112 +66,117 @@ internal fun httpsClient(sockets: SSLSocketFactory, trust: X509TrustManager): Ok
 internal data class UploadTarget(val path: String, val sizeBytes: Long, val key: String)
 
 /**
- * The v1 API of one computer. The client generated from api/v1.yaml makes the JSON calls, and
- * the two calls that carry a file's bytes are here, so that they stream. Every failure is a
- * [ServerProblem].
+ * The v1 API of one computer, with the types that the build generates from api/v1.yaml. The
+ * requests are written here, because the generated ones cannot stream a file or be cancelled
+ * halfway through an answer. Every failure is a [ServerProblem], and cancelling the coroutine
+ * ends its request at once.
  */
-internal class Server(pairing: Pairing, client: OkHttpClient) {
-    private val root = pairing.server.newBuilder().addPathSegments("api/v1").build()
+internal class Server(private val pairing: Pairing, client: OkHttpClient) {
+    val address get() = pairing.address
     private val http = client.newBuilder().addInterceptor { chain ->
         chain.proceed(chain.request().newBuilder().header("Authorization", "Bearer ${pairing.token}").build())
     }.build()
-    private val launcher = LauncherApi(root.toString(), http)
-    private val files = FilesApi(root.toString(), http)
 
-    suspend fun status(): Status = asking { launcher.getStatus() }
+    suspend fun status(): Status = send(request("status")) { decoded(it) }
 
     suspend fun launch(project: String, model: String?): ProjectResult =
-        asking { launcher.launchSession(LaunchRequest(project, model)) }
+        send(request("launch").post(json(LaunchRequest(project, model)))) { decoded(it) }
 
     suspend fun stop(project: String, kind: StopRequest.Kind): ProjectResult =
-        asking { launcher.stopSession(StopRequest(project, kind)) }
+        send(request("stop").post(json(StopRequest(project, kind)))) { decoded(it) }
 
-    suspend fun create(name: String): ProjectResult = asking { launcher.createProject(NewProject(name)) }
+    suspend fun create(name: String): ProjectResult =
+        send(request("projects").post(json(NewProject(name)))) { decoded(it) }
 
-    suspend fun change(settings: SettingsRequest) = asking { launcher.putSettings(settings) }
+    suspend fun change(settings: SettingsRequest) = send(request("settings").put(json(settings)), wanted = 204) { }
 
-    suspend fun folder(path: String): Folder = asking { files.listFolder(path) }
+    suspend fun folder(path: String): Folder = send(request("folder", "path" to path)) { decoded(it) }
 
-    suspend fun delete(path: String) = asking { files.deleteFile(path) }
+    suspend fun delete(path: String) = send(request("file", "path" to path).delete(), wanted = 204) { }
 
-    suspend fun uploadState(target: UploadTarget): Upload =
-        asking { files.getUpload(target.path, target.sizeBytes, target.key) }
+    suspend fun uploadState(target: UploadTarget): Upload = send(request("upload", *target.query())) { decoded(it) }
 
     /** Sends the file from [offset] to its end. [write] puts exactly those bytes in the sink. */
-    fun sendUpload(target: UploadTarget, offset: Long, write: (BufferedSink) -> Unit): Upload {
+    suspend fun sendUpload(target: UploadTarget, offset: Long, write: (BufferedSink) -> Unit): Upload {
         val body = object : RequestBody() {
-            override fun contentType() = OCTETS
+            override fun contentType() = "application/octet-stream".toMediaType()
             override fun contentLength() = target.sizeBytes - offset
             override fun isOneShot() = true  // a resend starts from what the server holds by then
             override fun writeTo(sink: BufferedSink) = write(sink)
         }
-        val url = root.newBuilder().addPathSegment("upload")
-            .addQueryParameter("path", target.path)
-            .addQueryParameter("size_bytes", target.sizeBytes.toString())
-            .addQueryParameter("key", target.key)
-            .addQueryParameter("offset", offset.toString())
-            .build()
-        return send(Request.Builder().url(url).put(body).build()) { answer ->
-            readable { json.decodeFromString<Upload>(answer.body.string()) }
-        }
+        return send(request("upload", *target.query(), "offset" to "$offset").put(body)) { decoded(it) }
     }
 
     /** Hands [read] the open answer for a file: its body is the whole file. */
-    fun <T> download(path: String, read: (Response) -> T): T {
-        val url = root.newBuilder().addPathSegment("file").addQueryParameter("path", path).build()
-        return send(Request.Builder().url(url).build(), read)
+    suspend fun <T> download(path: String, read: (Response) -> T): T = send(request("file", "path" to path), read)
+
+    private fun UploadTarget.query() = arrayOf("path" to path, "size_bytes" to "$sizeBytes", "key" to key)
+
+    private fun request(operation: String, vararg query: Pair<String, String>): Request.Builder {
+        val url = pairing.server.newBuilder().addPathSegments("api/v1/$operation")
+        for ((name, value) in query) url.addQueryParameter(name, value)
+        return Request.Builder().url(url.build())
     }
 
-    private fun <T> send(request: Request, read: (Response) -> T): T = try {
-        http.newCall(request).execute().use { answer ->
-            if (answer.code != 200) throw refusal(answer.code, answer.body.string())
-            read(answer)
+    private suspend fun <T> send(request: Request.Builder, read: (Response) -> T): T = send(request, 200, read)
+
+    private suspend fun <T> send(request: Request.Builder, wanted: Int, read: (Response) -> T): T = coroutineScope {
+        val call = http.newCall(request.build())
+        // blocking reads and writes do not notice a cancelled coroutine, but they do end with the call
+        val watch = launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                awaitCancellation()
+            } finally {
+                if (!this@coroutineScope.isActive) call.cancel()
+            }
         }
-    } catch (e: ServerProblem) {
-        throw e
-    } catch (e: IOException) {
-        throw unreachable(e)
-    }
-
-    private suspend fun <T> asking(call: suspend () -> T): T = try {
-        readable { call() }
-    } catch (e: ClientException) {
-        throw refusal(e.statusCode, (e.response as? ClientError<*>)?.body)
-    } catch (e: ServerException) {
-        throw refusal(e.statusCode, (e.response as? ServerError<*>)?.body)
-    } catch (e: ServerProblem) {
-        throw e
-    } catch (e: IOException) {
-        throw unreachable(e)
-    }
-
-    private inline fun <T> readable(read: () -> T): T = try {
-        read()
-    } catch (e: SerializationException) {
-        throw ServerProblem(200, "The server's answer makes no sense to this version of the app", e)
-    } catch (e: UnsupportedOperationException) {  // the generated client's word for a redirect
-        throw ServerProblem(300, "Something other than the server answered", e)
-    }
-
-    private fun refusal(status: Int, body: Any?): ServerProblem {
-        val detail = try {
-            json.decodeFromString<Problem>(body.toString()).detail
-        } catch (e: SerializationException) {
-            "The server answered $status"  // not a Problem, so not from an operation in v1
+        try {
+            withContext(Dispatchers.IO) {
+                call.execute().use { answer ->
+                    if (answer.code != wanted) throw refusal(answer)
+                    read(answer)
+                }
+            }
+        } catch (e: IOException) {
+            ensureActive()  // a cancelled call ends like a lost connection
+            throw if (e is ServerProblem || e is PhoneProblem) e else unreachable(e)
+        } finally {
+            watch.cancel()
         }
-        return ServerProblem(status, detail)
     }
 
     private fun unreachable(e: IOException) =
-        ServerProblem(null, "Can't reach ${root.host}: ${e.message ?: e.javaClass.simpleName}", e)
+        ServerProblem(null, "Can't reach ${pairing.server.host}: ${e.message ?: e.javaClass.simpleName}", e)
+
+    private fun refusal(answer: Response): ServerProblem {
+        val reason = try {
+            JSON.decodeFromString<Problem>(answer.body.string()).detail
+        } catch (e: SerializationException) {  // not a Problem, so not from an operation in v1
+            ""
+        } catch (e: IOException) {  // cut off, but the status did arrive
+            ""
+        }
+        return ServerProblem(answer.code, reason.ifBlank { "The server answered ${answer.code}" })
+    }
 
     private companion object {
-        val OCTETS = "application/octet-stream".toMediaType()
-
-        val json = Serializer.run {
-            // The server refuses a null where a member may only be left out
-            kotlinxSerializationJsonConfiguration = { explicitNulls = false }
-            kotlinxSerializationJson
+        val JSON = Json {
+            serializersModule = SerializersModule { contextual(OffsetDateTime::class, OffsetDateTimeAdapter) }
+            ignoreUnknownKeys = true  // a newer server may say more
+            explicitNulls = false  // the server refuses a null where a member may only be left out
         }
+
+        inline fun <reified T> json(value: T) = JSON.encodeToString(value).toRequestBody("application/json".toMediaType())
+
+        inline fun <reified T> decoded(answer: Response): T = try {
+            JSON.decodeFromString<T>(answer.body.string())
+        } catch (e: SerializationException) {
+            throw senseless(answer, e)
+        } catch (e: DateTimeException) {
+            throw senseless(answer, e)
+        }
+
+        fun senseless(answer: Response, e: RuntimeException) =
+            ServerProblem(answer.code, "The server's answer makes no sense to this version of the app", e)
     }
 }

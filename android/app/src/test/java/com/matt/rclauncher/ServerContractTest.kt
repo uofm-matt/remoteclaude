@@ -6,6 +6,7 @@ import com.matt.rclauncher.api.models.SessionKind
 import com.matt.rclauncher.api.models.SettingsRequest
 import com.matt.rclauncher.api.models.StopRequest
 import java.io.File
+import java.net.UnknownServiceException
 import java.security.KeyStore
 import java.security.cert.CertificateFactory
 import javax.net.ssl.SSLContext
@@ -13,13 +14,14 @@ import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
 import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.Request
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
-import org.junit.Assert.fail
 import org.junit.Assume.assumeNotNull
 import org.junit.Before
 import org.junit.Test
@@ -58,22 +60,17 @@ class ServerContractTest {
     private fun client(trust: X509TrustManager) =
         httpsClient(SSLContext.getInstance("TLSv1.3").apply { init(null, arrayOf(trust), null) }.socketFactory, trust)
 
-    private fun refused(status: Int?, call: suspend () -> Unit) {
-        try {
-            runBlocking { call() }
-        } catch (e: ServerProblem) {
-            assertEquals(e.message, status, e.status)
-            assertFalse(e.message.isNullOrBlank())
-            return
-        }
-        fail("expected $status")
+    private fun refused(status: Int?, call: suspend () -> Unit): ServerProblem {
+        val problem = assertThrows(ServerProblem::class.java) { runBlocking { call() } }
+        assertEquals(problem.message, status, problem.status)
+        return problem
     }
 
     private suspend fun project(id: String): Project = server.status().projects.single { it.id == id }
 
     private fun Project.kinds() = sessions.map { it.kind }
 
-    private fun put(target: UploadTarget, offset: Long, bytes: ByteArray) =
+    private suspend fun put(target: UploadTarget, offset: Long, bytes: ByteArray) =
         server.sendUpload(target, offset) { it.write(bytes) }
 
     @Test fun theStatusReadsInFull() = runBlocking {
@@ -100,7 +97,7 @@ class ServerContractTest {
     }
 
     @Test fun refusalsKeepTheirStatusAndReason() {
-        refused(404) { server.launch("nowhere", null) }
+        assertEquals("no such project", refused(404) { server.launch("nowhere", null) }.message)
         refused(400) { server.launch("alpha", "no-such-model") }
         refused(400) { server.create("../up") }
         refused(409) { server.create("grp") }
@@ -133,11 +130,8 @@ class ServerContractTest {
         val target = UploadTarget(name, bytes.size.toLong(), "key +&1")
         assertEquals(0L, server.uploadState(target).received)
         val cut = 100_000
-        try {
-            server.sendUpload(target, 0) { it.write(bytes, 0, cut).flush(); throw java.io.IOException("lost") }
-            fail("a cut upload cannot succeed")
-        } catch (e: ServerProblem) {
-            assertNull(e.status)
+        assertThrows(PhoneProblem::class.java) {
+            runBlocking { server.sendUpload(target, 0) { it.write(bytes, 0, cut).flush(); throw PhoneProblem("gone") } }
         }
         // the server notices the lost connection by itself, so ask until it has the bytes
         var held = 0L
@@ -174,8 +168,13 @@ class ServerContractTest {
         refused(null) { Server(pairing(), client(trust(null))).status() }
     }
 
-    @Test fun plainHttpSendsNothing() {
-        val plain = Pairing(world("RC_BASE").toHttpUrl(), world("RC_DEVICE_TOKEN"))
-        refused(null) { Server(plain, client(trust(world("RC_TLS_CA")))).status() }
+    @Test fun aCertificateForAnotherHostIsRefused() {
+        val other = world("RC_TLS_BASE").toHttpUrl().newBuilder().host("localhost").build()
+        refused(null) { Server(Pairing(other, world("RC_DEVICE_TOKEN")), client(trust(world("RC_TLS_CA")))).status() }
+    }
+
+    @Test fun theClientDoesNotSpeakPlainHttp() {
+        val plain = Request.Builder().url(world("RC_BASE")).build()
+        assertThrows(UnknownServiceException::class.java) { client(trust(world("RC_TLS_CA"))).newCall(plain).execute() }
     }
 }
