@@ -300,6 +300,18 @@ class Sessions(ContractCase):
         self.assertEqual(argv[argv.index("--model") + 1], self.status()["model"])
         self.assertTrue(argv[argv.index("--remote-control") + 1].endswith("/plain"))
 
+    def test_sessions_do_not_inherit_the_servers_settings(self):
+        # an ./install.sh run in a session would take them for the caller's own choice
+        shown = subprocess.run(
+            [self.world.tmux, "show-environment", "-g"],
+            env=self.world.env,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        self.assertIn("HOME=", shown)
+        self.assertNotIn("RC_", shown)
+
     def test_the_model_asked_for_is_the_one_started(self):
         self.assertEqual(self.got["named"][0]["status"], "launched")
         argv = self.argv("grp/named")

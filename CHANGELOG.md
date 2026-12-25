@@ -4,6 +4,18 @@ Human-facing chronological record; newest first. One entry per change — what a
 
 ## 2026-12-25
 
+- Bug hunt, the installer and the scripts. The tests for them are in `tests/test_install.py`, `test_hooks.py` and `test_sideload.py`.
+  - Sessions no longer get the launcher's own `RC_*` settings. Why: tmux hands every session what the first one was started with, so an `./install.sh` run inside a session took them for the user's choice. It holds once the running tmux server has ended.
+  - `./install.sh` refuses an argument it does not know or a second one, a Python older than 3.12, a notification address that is no `http(s)` one, a setting of more than one line, and a port that is no port or belongs to the HTTPS service. Why: a mistyped `--htps` reinstalled the launcher, and the others broke only later, without a word. In a session it ignores that session's `RC_SHARE_DIR`, which is the launcher's and can be an older one.
+  - A re-run keeps `RC_MODEL`, looks for tmux again when the stored one is gone, tries again while launchd is still ending the old service, and restarts the service on Linux. Why: it dropped the pin, kept a path that no longer worked, could leave the launcher down, and on Linux went on running the old code.
+  - A token file is closed to other users on every run, and Linux values are quoted in the unit. Why: a file written by hand stayed readable, and systemd split a value at a space.
+  - `uninstall.sh` goes on after a failure, says what is left and ends with 1. It closes the sessions of the launcher only, its own last, on the tmux server the launcher uses, and waits until launchd has let go. It also says when tmux cannot be asked or a file cannot be deleted. Why: the first failure stopped it with the hook still registered, and one session that could not be closed spared the ones after it.
+  - The state hook is found wherever the repo was when it was added, and `~/.claude/settings.json` is replaced in one step. Why: after the repo had moved the old hook stayed beside the new one, a user's own hook in the same entry was removed with ours, and a full disk emptied the file.
+  - The watchdog logs a push that fails and low disk space, and looks twice before it calls a login unknown. Why: a push that failed left no trace, and one slow answer set off an alarm.
+  - `rc_guard.sh` works when `cd` prints. `sideload.sh` takes builds of `main` only, waits for the run it started, keeps watching after a failed poll or install, never goes back to an older build, and says when the old app cannot be removed. Why: it could install the build of any branch, or the one before.
+  - A project folder that is deleted while its session is being started is a failed launch. Why: the request ended without an answer.
+  - The launcher starts without asking DNS for the computer's own name. Why: Python's web server does that before it listens, and with DNS slow or down the launcher answered nobody for 10 seconds or more. The first CI run on macOS showed it.
+  - CI runs the tests on macOS as well, and `shellcheck` on the scripts. Why: launchd, `lsof`, bash 3.2 and a disk that ignores case are only there.
 - Bug hunt, both servers. Each fix has a test that fails without it, and what the two servers share is tested against both (`tests/contract`).
   - A desk session whose prompt mentions `remote-control` or `--rc` counts as a desk session. Why: a plain stop took it for a phone session and killed it. `ps` does not show where a prompt starts, so `claude "a prompt" --rc` counts as a desk session too: the wrong guess that closes nothing.
   - A launch and a stop forget the state a crashed session left behind. Why: its last word went on showing over the next session's for hours.

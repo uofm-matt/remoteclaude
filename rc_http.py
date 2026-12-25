@@ -4,6 +4,7 @@ instead of a dropped connection. Nothing here knows a route."""
 
 import contextlib
 import socket
+import socketserver
 import sys
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -91,7 +92,10 @@ class Server(ThreadingHTTPServer):
         # connection inherits: the stdlib's disable_nagle_algorithm sets it per connection,
         # and macOS refuses that once the client has hung up.
         self.socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, True)
-        super().server_bind()
+        # not HTTPServer's own, which asks DNS for this machine's name and waits for the answer
+        socketserver.TCPServer.server_bind(self)
+        self.server_name = str(self.server_address[0])
+        self.server_port = self.server_address[1]
 
     def handle_error(self, request, client_address):
         # a client RST / dropped connection mid-request is normal on a lossy link (Starlink):

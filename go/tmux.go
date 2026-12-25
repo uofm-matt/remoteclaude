@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -41,7 +42,7 @@ func (s *Server) tmuxBin() string {
 // session commands take =name and pane commands take pane(), because a bare -t prefix-matches
 // and would signal a sibling session.
 func (s *Server) tmux(args ...string) tmuxResult {
-	cmd := exec.Command(s.tmuxBin(), args...)
+	cmd := s.tmuxCmd(args)
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.WaitDelay = 10 * time.Second // a tmux server it started must not hold the pipe open
@@ -55,6 +56,15 @@ func (s *Server) tmux(args ...string) tmuxResult {
 	default:
 		return tmuxResult{out: out.String(), code: -1, err: err}
 	}
+}
+
+// tmuxCmd leaves our own settings out of tmux's environment. The first call can start the tmux
+// server, whose environment every later session gets, and an install.sh run in one would take
+// them for the user's. What a session needs comes with -e.
+func (s *Server) tmuxCmd(args []string) *exec.Cmd {
+	cmd := exec.Command(s.tmuxBin(), args...)
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "RC_") })
+	return cmd
 }
 
 // sessionName is rc-<proj>, with "/" turned into "+": a "/" is a tmux target metachar, and
@@ -113,7 +123,7 @@ func (s *Server) gracefulStop(sess string, wait time.Duration) bool {
 // newSession starts argv detached in tmux, letting tmux's own stderr reach the log. The session
 // takes the folder tmux is called in: tmux would expand a # in one given with -c.
 func (s *Server) newSession(dir string, args []string) bool {
-	cmd := exec.Command(s.tmuxBin(), args...)
+	cmd := s.tmuxCmd(args)
 	cmd.Dir = dir
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr

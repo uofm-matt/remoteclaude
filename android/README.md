@@ -33,8 +33,8 @@ The `Android APK` GitHub Actions workflow builds the debug APK on every push tha
 touches the app, so you never need the SDK on the Mac. With the phone plugged in and
 USB debugging on, `sideload.sh` pulls the newest build and installs it:
 
-    ./android/sideload.sh            # install the latest green build (waits if still building)
-    ./android/sideload.sh --build    # rebuild the committed code first, then install
+    ./android/sideload.sh            # install the newest build of main (waits if still building)
+    ./android/sideload.sh --build    # build main anew first, then install
     ./android/sideload.sh --watch    # loop: auto-install each new build as it lands (Ctrl-C to stop)
     ./android/sideload.sh --local app.apk   # install a local APK, skip CI
 

@@ -15,6 +15,7 @@ import functools
 import os
 import shutil
 import subprocess
+import sys
 import threading
 import time
 
@@ -32,7 +33,25 @@ def tmux(*args: str) -> subprocess.CompletedProcess[str]:
     Every -t is exact-match, because a bare -t prefix-matches: with rc-alpha absent and
     rc-alpha-sub live, alpha's stop() would C-c the sibling. Session commands take
     `=name`; pane and window commands need pane()."""
-    return subprocess.run([TMUX, *args], capture_output=True, text=True)
+    return subprocess.run([TMUX, *args], capture_output=True, text=True, env=_env())
+
+
+def new_session(folder: str, *args: str) -> bool:
+    """Start a detached session in folder, with tmux's own stderr reaching the log. False when
+    the name is taken. tmux is called in the folder: it would expand a # in one named by -c."""
+    cmd = [TMUX, "new-session", "-d", *args]
+    try:
+        return not subprocess.run(cmd, cwd=folder, env=_env(), check=False).returncode
+    except OSError as e:  # the folder was deleted since the launch looked at it
+        print(f"tmux new-session: {e}", file=sys.stderr)
+        return False
+
+
+def _env() -> dict[str, str]:
+    """The first call can start the tmux server, whose environment every later session gets, so
+    our own settings stay out of it: an install.sh run in a session would take them for the
+    user's. What a session needs comes with -e."""
+    return {k: v for k, v in os.environ.items() if not k.startswith("RC_")}
 
 
 def session_name(proj: str) -> str:
