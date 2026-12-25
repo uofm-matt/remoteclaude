@@ -18,6 +18,8 @@ type Config struct {
 	SettingsFile string
 	Token        string
 	Port         int
+	TLSPort      int    // RC_TLS_PORT
+	TLSDir       string // RC_TLS_DIR
 	Bind         string
 	StopWait     float64 // seconds
 	GitTTL       float64
@@ -64,6 +66,13 @@ func envFloat(key string, def float64) float64 {
 	return def
 }
 
+func envInt(key string, def int) int {
+	if v, err := strconv.Atoi(os.Getenv(key)); err == nil {
+		return v
+	}
+	return def
+}
+
 func loadConfig() *Config {
 	home, _ := os.UserHomeDir()
 	c := &Config{
@@ -84,11 +93,9 @@ func loadConfig() *Config {
 		Groups:       map[string]bool{},
 		Home:         home,
 	}
-	if p, err := strconv.Atoi(os.Getenv("RC_LAUNCHER_PORT")); err == nil {
-		c.Port = p
-	} else {
-		c.Port = 8787
-	}
+	c.Port = envInt("RC_LAUNCHER_PORT", 8787)
+	c.TLSPort = envInt("RC_TLS_PORT", 8788)
+	c.TLSDir = expand(env("RC_TLS_DIR", filepath.Join(filepath.Dir(c.TokenFile), "tls")))
 	for _, g := range strings.Split(os.Getenv("RC_PROJECT_GROUPS"), ",") {
 		if g = strings.TrimSpace(g); g != "" {
 			c.Groups[g] = true

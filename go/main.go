@@ -29,22 +29,43 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "token" {
 		os.Exit(tokenCommand(cfg, os.Args[2:]))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "cert" {
+		os.Exit(certCommand(cfg, os.Args[2:]))
+	}
 	if cfg.Token == "" {
 		log.Fatal("no launcher token: run install.sh (writes ~/.config/rc-launcher/token)")
 	}
 	s := &Server{cfg: cfg}
-	ln, err := net.Listen("tcp", net.JoinHostPort(cfg.Bind, strconv.Itoa(cfg.Port)))
-	if err != nil {
-		log.Fatal(err)
-	}
-	fmt.Printf("rcgo on %s parent=%s\n", ln.Addr(), cfg.Parent)
 	srv := &http.Server{
 		Handler: s,
 		// a client that never finishes its headers, or sits idle, is dropped after a minute
 		ReadHeaderTimeout: 60 * time.Second,
 		IdleTimeout:       60 * time.Second, // a kept connection is reaped after a minute
+		TLSConfig:         cfg.tlsConfig(),
+		Protocols:         new(http.Protocols),
 	}
+	srv.Protocols.SetHTTP1(true) // no HTTP/2: the contract suite only speaks HTTP/1.1
+	if _, err := os.Stat(cfg.serverCert()); err == nil {
+		if _, err := cfg.tlsConfig().GetCertificate(nil); err != nil {
+			log.Fatal(cfg.serverCert(), ": ", err)
+		}
+		ln := listen(cfg.Bind, cfg.TLSPort)
+		fmt.Printf("rcgo on https://%s\n", ln.Addr())
+		go func() { log.Fatal(srv.ServeTLS(ln, "", "")) }()
+	} else {
+		fmt.Println("no HTTPS and no v1 API: make a certificate with `rcgo cert HOST`")
+	}
+	ln := listen(cfg.Bind, cfg.Port)
+	fmt.Printf("rcgo on http://%s parent=%s\n", ln.Addr(), cfg.Parent)
 	log.Fatal(srv.Serve(ln))
+}
+
+func listen(host string, port int) net.Listener {
+	ln, err := net.Listen("tcp", net.JoinHostPort(host, strconv.Itoa(port)))
+	if err != nil {
+		log.Fatal(err)
+	}
+	return ln
 }
 
 // ServeHTTP is the whole router. /version is the only unauthenticated route; everything

@@ -5,9 +5,36 @@ Two OpenAPI 3.0.3 documents:
 - `current.yaml` is what the launcher answers today. It is frozen, and a test suite holds the
   running server to it.
 - `v1.yaml` is the draft for a native app, under `/api/v1`. Only the Go server (`go/`) answers it,
-  on the same port as the old routes; the Python launcher does not.
+  on its HTTPS port; the Python launcher does not.
 
 ## Running v1
+
+v1 is served over HTTPS only, with a certificate from a private CA made on the computer:
+
+```
+rcgo cert <lan-ip> <name>.local    # every address and name clients will use
+```
+
+That writes `ca.pem`, `ca.key` and `server.pem` in `~/.config/rc-launcher/tls` (`RC_TLS_DIR`), and
+the server then answers on port 8788 (`RC_TLS_PORT`) as well as the plain one. Install `ca.pem` on
+each client; the other two files never leave the computer. The CA can vouch only for the hosts it
+was made with, so its key is no use for posing as another site. A new address means a new CA on
+every client: delete the folder and start again.
+
+The server certificate lasts 800 days, because Apple refuses more than 825. Run the same command
+to renew it. The CA stays, and the running server picks the new certificate up by itself. Nothing
+warns before it runs out.
+
+To trust it on a Mac, for TLS only:
+
+```
+security add-trusted-cert -r trustRoot -p ssl -k ~/Library/Keychains/login.keychain-db ~/.config/rc-launcher/tls/ca.pem
+```
+
+Firefox and its relatives may use a certificate store of their own; import `ca.pem` in their settings.
+The Android app gets it at build time (`android/README.md`).
+
+HTTP/2 is off, because the contract suite speaks only HTTP/1.1.
 
 A device token is made on the computer and shown once; the server keeps only its hash in
 `devices.json` beside the launcher token (`RC_DEVICE_TOKENS_FILE`), read on every request:
@@ -36,7 +63,8 @@ RC_CONTRACT_CMD="/path/to/server --flag" uv run ...
 ```
 
 That server has to read the `RC_*` variables `world.py` sets, serve in the foreground, and
-drive the same `tmux` and `claude`. Everything else about it is free.
+drive the same `tmux` and `claude`. For v1 it serves HTTPS on `RC_TLS_PORT` with the certificate and
+key in `RC_TLS_DIR/server.pem`. Everything else about it is free.
 
 Each answer is checked against the document: status, type, required headers and body. Every
 answer the document lists must also have been seen, so neither can drift from the other. The
@@ -121,7 +149,7 @@ before the app.
    - Delete in a folder that cannot be written answers 403, not a 500.
    - Names ending in `.rcpart` are refused in every letter case, and partials do not pile up.
      A partial for one path is replaced by the next one, and old ones are dropped.
-2. v1 goes in its own module with its own token check, on the same port. Today's routes are not
+2. v1 goes in its own module with its own token check, on the HTTPS port. Today's routes are not
    touched. Both sides call the same session and share functions, so the share's boundary stays
    in one place.
 3. The app moves its uploads and downloads, then the files screen, then the launcher screen. The
@@ -139,8 +167,9 @@ against the versions chosen before relying on them.
 
 ## Open decisions
 
-1. Where HTTPS ends, since the computer itself runs no VPN client (RUNBOOK.md says why).
-2. Whether v1 answers only the HTTPS front end. Recommended.
+1. Decided 2026-12-24: HTTPS ends in the server itself, with a private CA. The computer runs no
+   VPN client (RUNBOOK.md says why), and nothing between it and the phone can read the traffic.
+2. Decided 2026-12-24: v1 answers HTTPS only. Over plain HTTP every path is a 403.
 3. Whether the web pages stay for desktop browsers once the app is native.
 4. Whether scripts move to v1 with tokens of their own. `/launch`, `/stop` and `/status` cannot go
    before they do.
@@ -152,6 +181,5 @@ against the versions chosen before relying on them.
    computer, as the RUNBOOK says.
 8. Decided 2026-12-24: `external` cannot be stopped through v1. Closing one kills a process found by
    scan, and a reused process id could be killed. It is still listed.
-9. Whether v1 is served over plain HTTP at all. A token never expires and travels in the clear
-   there. Recommended: HTTPS only, refused by the app otherwise, and an optional `expires_at`
-   on tokens before the first one is issued.
+9. Whether tokens get an optional `expires_at` before the first one is issued. Recommended. (The
+   other half, plain HTTP, is settled by 2.)
