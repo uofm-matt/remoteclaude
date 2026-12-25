@@ -94,8 +94,8 @@ android {
     }
 }
 
-/** Writes the Kotlin client for api/v1.yaml, so the app cannot disagree with the document. */
-abstract class GenerateClient @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
+/** Writes the Kotlin types of api/v1.yaml, so the app cannot disagree with the document. */
+abstract class GenerateTypes @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
     @get:InputFile @get:PathSensitive(PathSensitivity.NONE) abstract val spec: RegularFileProperty
     @get:Classpath abstract val generator: ConfigurableFileCollection
     @get:OutputDirectory abstract val out: DirectoryProperty
@@ -108,31 +108,31 @@ abstract class GenerateClient @Inject constructor(private val exec: ExecOperatio
             mainClass.set("org.openapitools.codegen.OpenAPIGenerator")
             args(
                 "generate", "-g", "kotlin", "-i", spec.get().asFile, "-o", out.get().asFile,
-                "--global-property", "models,apis=Launcher:Files,supportingFiles,modelDocs=false,apiDocs=false,modelTests=false,apiTests=false",
+                "--global-property", "models,supportingFiles=OffsetDateTimeAdapter.kt,modelDocs=false,modelTests=false",
                 "--additional-properties",
                 listOf(
                     "packageName=com.matt.rclauncher.api", "sourceFolder=kotlin",
                     "library=jvm-okhttp4", "serializationLibrary=kotlinx_serialization",
-                    "useCoroutines=true", "enumUnknownDefaultCase=true", "omitGradleWrapper=true",
+                    "enumUnknownDefaultCase=true",
                 ).joinToString(","),
             )
         }
     }
 }
 
-val openapiGenerator: Configuration by configurations.creating
+val openapiGenerator = configurations.create("openapiGenerator")
 
-val generateClient by tasks.registering(GenerateClient::class) {
+val generateTypes = tasks.register<GenerateTypes>("generateTypes") {
     spec = rootDir.resolve("../api/v1.yaml")
     generator.from(openapiGenerator)
 }
 
 androidComponents {
-    onVariants { it.sources.kotlin!!.addGeneratedSourceDirectory(generateClient, GenerateClient::out) }
+    onVariants { it.sources.kotlin!!.addGeneratedSourceDirectory(generateTypes, GenerateTypes::out) }
 }
 
-// the server a contract test talks to is part of its input, or a second run would be skipped
-tasks.withType<Test>().configureEach { inputs.property("server", System.getenv("RC_TLS_BASE") ?: "") }
+// a contract test's server is new each time, so an earlier result says nothing about it
+tasks.withType<Test>().configureEach { outputs.upToDateWhen { System.getenv("RC_TLS_BASE") == null } }
 
 dependencies {
     openapiGenerator("org.openapitools:openapi-generator-cli:7.28.0")
@@ -142,4 +142,6 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("com.squareup.okhttp3:mockwebserver3:5.5.1")
+    testImplementation("com.squareup.okhttp3:okhttp-tls:5.5.1")
 }

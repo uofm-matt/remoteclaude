@@ -183,7 +183,7 @@ against the versions chosen before relying on them.
 4. Whether scripts move to v1 with tokens of their own. `/launch`, `/stop` and `/status` cannot go
    before they do.
 5. Decided 2026-12-25: the app takes libraries. OkHttp and kotlinx-serialization for the
-   generated client, Jetpack Compose for the screens, and Conscrypt, because Android's own TLS
+   API client, Jetpack Compose for the screens, and Conscrypt, because Android's own TLS
    has no post-quantum key exchange yet on current phones.
 6. Which models the picker shows. Recommended: every short name the server knows.
 7. Decided 2026-12-24: `/roots` is not in v1. A token holder could list folder names, git branch
