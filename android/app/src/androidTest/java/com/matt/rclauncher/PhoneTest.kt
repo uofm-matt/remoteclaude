@@ -302,7 +302,7 @@ class PhoneTest {
 
     @Test fun aFileOfAnotherAppArrivesWholeWhateverThatAppSaysOfIt() {
         app.pair(pairing)
-        for (how in listOf("fresh", "lies", "range", "stream", "sized", "silent")) {
+        for (how in listOf("fresh", "lies", "range", "stream", "sized", "late", "silent")) {
             val outcome = ends { assertTrue(TransferService.upload(context, listOf(other(how, "$how.bin")), "sub")) }
             assertNull(outcome.problem)
             assertArrayEquals(OtherApp.content(), onServer("sub/$how.bin"))
