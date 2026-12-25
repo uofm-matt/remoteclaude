@@ -3,8 +3,10 @@ that are numbers, and one boundary so an unexpected error is an answer and a log
 instead of a dropped connection. Nothing here knows a route."""
 
 import contextlib
+import socket
+import sys
 import traceback
-from http.server import BaseHTTPRequestHandler
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
 import rc_config as cfg
@@ -35,6 +37,13 @@ class SafeHandler(BaseHTTPRequestHandler):
             return False
         self._received = True
         return True
+
+    def handle_expect_100(self) -> bool:
+        go_on = super().handle_expect_100()
+        self._answered = (
+            False  # "100 Continue" went out, and the answer itself is still due
+        )
+        return go_on
 
     def flush_headers(self) -> None:
         self._answered = True  # bytes are on the wire; send_response alone only buffers
@@ -70,3 +79,22 @@ class SafeHandler(BaseHTTPRequestHandler):
             getattr(self, "path", "?")
         ).path  # parse_request proved it splits
         return f"{getattr(self, 'command', '?')} {path}"
+
+
+class Server(ThreadingHTTPServer):
+    # the default queue holds 5 connections, fewer than one page load and a few polls open
+    request_queue_size = 128
+
+    def server_bind(self):
+        # No Nagle: _send writes headers and body separately, and the body waited ~41 ms for
+        # the client's delayed ACK on a reused connection. Set on the listener, which every
+        # connection inherits: the stdlib's disable_nagle_algorithm sets it per connection,
+        # and macOS refuses that once the client has hung up.
+        self.socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, True)
+        super().server_bind()
+
+    def handle_error(self, request, client_address):
+        # a client RST / dropped connection mid-request is normal on a lossy link (Starlink):
+        # keep it out of the error log (which never rotates). Only real errors get a traceback.
+        if not isinstance(sys.exc_info()[1], (ConnectionError, BrokenPipeError)):
+            super().handle_error(request, client_address)

@@ -41,6 +41,8 @@ func main() {
 		log.Fatal("no launcher token: run install.sh (writes ~/.config/rc-launcher/token)")
 	}
 	s := &Server{cfg: cfg}
+	s.version() // now, because an install may replace the file while this build goes on running
+	go sweepLoop(cfg.Share)
 	srv := &http.Server{
 		Handler: s,
 		// a client that never finishes its headers, or sits idle, is dropped after a minute
@@ -75,9 +77,39 @@ func listen(host string, port int) net.Listener {
 	return ln
 }
 
+// stallTimeout is how long a client may take to send or to accept the next piece. Without it
+// one that stops, with a token or not, holds its connection for good.
+var stallTimeout = time.Minute // a variable for the tests
+
+// timedWriter gives each write its own stallTimeout, so a long download is fine as long as it
+// moves.
+type timedWriter struct {
+	http.ResponseWriter
+	rc *http.ResponseController
+}
+
+func (t timedWriter) Write(b []byte) (int, error) {
+	_ = t.rc.SetWriteDeadline(time.Now().Add(stallTimeout))
+	return t.ResponseWriter.Write(b)
+}
+
+// WriteHeader too, for an answer without a body: net/http sends it after the handler is done.
+func (t timedWriter) WriteHeader(code int) {
+	_ = t.rc.SetWriteDeadline(time.Now().Add(stallTimeout))
+	t.ResponseWriter.WriteHeader(code)
+}
+
+// Unwrap is how a ResponseController finds the connection.
+func (t timedWriter) Unwrap() http.ResponseWriter { return t.ResponseWriter }
+
 // ServeHTTP is the whole router. /version is the only unauthenticated route; everything
 // else is checked for the token before it is routed, so an unknown path is 403 without it.
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	rc := http.NewResponseController(w)
+	if r.ContentLength != 0 { // a body that stops arriving; the uploads extend this as they read
+		_ = rc.SetReadDeadline(time.Now().Add(stallTimeout))
+	}
+	w = timedWriter{w, rc}
 	q := r.URL.Query()
 	if r.Method == http.MethodGet && r.URL.Path == "/version" {
 		s.jsonOut(w, 200, map[string]string{"version": s.version()})

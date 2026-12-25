@@ -61,12 +61,15 @@ a change to a leaf can't reach back into the launcher.
 | `rc_templates.py` | the chunks both pages share, plus `fill()`/`js()` | — |
 | `rc_page.py`, `rc_files_page.py` | one page template each, spliced at import | `rc_templates` |
 | `rc_settings.py` | the launch policy: phone-editable fork/worktree switches, the `RC_MODEL` pin, the `?model=` allowlist | — |
-| `rc_config.py` | the env-derived settings (the launch switches live in `rc_settings`), `log_event`, `projects()`, the TTL-cache decorator | `rc_claude` |
+| `rc_paths.py` | a folder's path in the case the disk has | — |
+| `rc_config.py` | the env-derived settings (the launch switches live in `rc_settings`), `log_event`, `projects()`, the TTL-cache decorator | `rc_claude`, `rc_paths` |
 | `rc_git.py` | per-project branch/dirty for the badges, and the opt-in `RC_SNAPSHOT` checkpoint | `rc_config` |
 | `rc_desk.py` | finding, badging and closing desk (non-remote) and external remote-control claude sessions | `rc_config` |
-| `rc_sessions.py` | starting, describing and closing the sessions a phone tap drives | `rc_config`, `rc_desk`, `rc_git`, `rc_settings`, `rc_tmux` |
+| `rc_trust.py` | marking a project folder trusted in `~/.claude.json` before a launch | `rc_config` |
+| `rc_sessions.py` | starting, describing and closing the sessions a phone tap drives | `rc_config`, `rc_desk`, `rc_git`, `rc_settings`, `rc_tmux`, `rc_trust` |
 | `rc_share.py` | the `~/rc-share` boundary, its listing, and the `.rcpart` sweep | `rc_config`, page |
-| `rc_launcher.py` | the HTTP tier: auth, routing, framing, `/files` byte-pushing | `rc_sessions`, `rc_share` |
+| `rc_http.py` | the listening server and one request's framing: headers, bodies, replies | `rc_config` |
+| `rc_launcher.py` | the HTTP tier: auth, routing, `/files` byte-pushing | `rc_http`, `rc_sessions`, `rc_share`, `rc_tmux` |
 | `rc_guard.py` | the desk-side launch guard (attach / takeover / fresh) | `rc_tmux` |
 | `rc_status.py`, `rc_state_hook.py`, `rc_healthcheck.py` | standalone entry points: prompt tag, hook writer, health watchdog (login + disk + launcher liveness) | `rc_state` / `rc_claude` |
 | `rc_upload.js`, `rc_download.js` | the files page's resumable-upload policy and download size-cap decision, pure and `node --test`-covered | — (spliced into `rc_files_page`) |

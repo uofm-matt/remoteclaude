@@ -6,6 +6,7 @@ the TTL can't drift apart between them. Before this was extracted, a state renam
 hook's event map simply fell out of the launcher's rank filter with no error.
 """
 
+import contextlib
 import json
 import math
 import os
@@ -43,6 +44,17 @@ def _live(d: dict, now: float) -> bool:
         return math.isfinite(ts) and now - ts <= STATE_TTL
     except OverflowError:  # an integer too large for a float
         return False
+
+
+def forget(state_dir: Path, project: str) -> None:
+    """Drop what project's ended sessions left. A session that crashed or was killed never ran
+    its SessionEnd hook, and its last state would go on speaking for the project until
+    STATE_TTL, over the next session's own."""
+    for f in state_dir.glob("*.json"):
+        with contextlib.suppress(ValueError, OSError):
+            d = json.loads(f.read_text())
+            if isinstance(d, dict) and d.get("project") == project:
+                f.unlink()
 
 
 def valid_states(state_dir: Path, now: float | None = None) -> list[dict]:

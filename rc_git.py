@@ -15,20 +15,16 @@ from pathlib import Path
 import rc_config as cfg
 
 
-def _git(path: str, *args: str, text: bool = True, **kw) -> subprocess.CompletedProcess:
+def _git(path: str, *args: str, **kw) -> subprocess.CompletedProcess:
     """A git call against path's work tree, output captured — the git counterpart of
     tmux(). `-C` rather than cwd= so the argv carries its own root, and no OSError
     guard: each caller decides what a missing/failing git means (_git_state drops the
     badge, snapshot declines to checkpoint). --no-optional-locks: `git status` otherwise
     refreshes the index under index.lock, and now that /status polls every repo it would
-    race a desk `git add`/`commit` with "Unable to create index.lock". text=False for
-    callers that only read the
-    return code: decoding is strict, and an undecodable byte in git's stderr would
-    otherwise raise out of an unguarded launch()."""
+    race a desk `git add`/`commit` with "Unable to create index.lock"."""
     argv = [cfg.GIT, "--no-optional-locks", "-C", path, *args]
-    if not text:
-        return subprocess.run(argv, capture_output=True, text=False, **kw)
-    # errors=: a branch name or message that is not UTF-8 must not raise out of /status
+    # errors=: a branch name or message that is not UTF-8 must not raise out of /status or
+    # stop a launch
     return subprocess.run(argv, capture_output=True, text=True, errors="replace", **kw)
 
 
@@ -91,6 +87,9 @@ def init(path: str) -> None:
         subprocess.run([cfg.GIT, "init", "-q"], cwd=path, capture_output=True)
 
 
+_SNAP_WAIT = 10  # seconds for each git call of a snapshot
+
+
 def snapshot(proj: str) -> str | None:
     """Non-destructive git checkpoint before a remote turn can touch the tree.
 
@@ -102,16 +101,30 @@ def snapshot(proj: str) -> str | None:
     if not os.environ.get("RC_SNAPSHOT"):
         return None
     path = cfg.project_dir(proj)
+
+    def git(*args: str) -> str:
+        # with a limit: a stalled mount must not hold the launch, and a /stop behind it
+        return _git(path, *args, check=True, timeout=_SNAP_WAIT).stdout.strip()
+
     try:
-        if _git(path, "rev-parse", "--is-inside-work-tree", text=False).returncode:
-            return None
-        sha = _git(path, "stash", "create").stdout.strip()
-        if not sha:
+        git("rev-parse", "--is-inside-work-tree")
+        if not (sha := git("stash", "create")):
             return None
         ref = f"refs/rc-snapshots/{proj}/{int(time.time())}"
-        _git(path, "update-ref", "-m", f"rc-snapshot {proj}", ref, sha, text=False)
+        git("update-ref", "-m", f"rc-snapshot {proj}", ref, sha)
+        return ref
     # git missing under launchd's minimal PATH: launch without a checkpoint. Only that: a
     # full or read-only disk still raises, so a turn never starts on a failed checkpoint
     except FileNotFoundError:
         return None
-    return ref
+    except subprocess.TimeoutExpired as e:
+        said = str(e)
+    except subprocess.CalledProcessError as e:
+        plain = "rev-parse" in e.cmd and "not a git repository (or any" in e.stderr
+        if plain and not os.path.lexists(
+            os.path.join(path, ".git")
+        ):  # not a damaged one
+            return None
+        said = (e.stderr + e.stdout).strip()  # it names a merge's files on stdout
+    cfg.log_event("snap", proj, f"failed: {said}")
+    return None

@@ -100,7 +100,15 @@ class FilesQueueTest(unittest.TestCase):
     def test_a_delete_mid_batch_is_refused_before_asking(self):
         v = self.seen["del_busy"]
         self.assertEqual((v["confirms"], v["deletes"]), (0, 0))
-        self.assertIn("wait for the upload", v["status"])
+        self.assertIn("wait for the transfer", v["status"])
+
+    def test_a_download_is_not_reloaded_away(self):
+        v = self.seen["downloading"]
+        self.assertEqual((v["confirms"], v["reloads"], v["deletes"]), (1, 0, 0))
+
+    def test_a_batch_that_ends_does_not_reload_a_download_away(self):
+        v = self.seen["batch_ends_in_a_download"]
+        self.assertEqual((v["reloads"], v["pending"]), (0, []))
 
     def test_a_delete_landing_after_a_failed_batch_keeps_the_queue(self):
         v = self.seen["del_after_batch"]

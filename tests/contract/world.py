@@ -35,15 +35,30 @@ OTHER_DEVICE_TOKEN = "rcd_contract-other-device-token-0123456789"
 START_TIMEOUT = 10.0
 
 # Answers `auth status` from a file, notes the argv it was launched with, dies when the
-# project says so, and like the real one leaves only on a second interrupt.
+# project says so, shows what it says, and like the real one leaves only on a second interrupt.
 FAKE_CLAUDE = """#!/bin/sh
 case "$1 $2" in "auth status") exec cat "$HOME/auth.json";; esac
 printf '%s\\n' "$@" > .claude-argv
 [ -e .claude-dies ] && { cat .claude-dies; exit 1; }
+[ -e .claude-says ] && cat .claude-says
 [ -e .claude-late ] && { sleep 1.5; echo late boom; exit 1; }
 n=0
 trap 'n=$((n+1)); [ $n -ge 2 ] && exit 0' INT
 while :; do sleep 0.1; done
+"""
+
+# what claude's own screen looks like under a thread that talks about its dialogs
+TALKING_ABOUT_DIALOGS = """\
+⏺ The dialog says "Resume from summary" and ends in
+  Enter to confirm · Esc to cancel
+⏺ That is the text the launcher looks for.
+⏺ I left the rest alone.
+⏺ Done.
+⏺ Anything else?
+╭──────────────────────────╮
+│ >                        │
+╰──────────────────────────╯
+  ? for shortcuts
 """
 
 
@@ -226,12 +241,17 @@ class World(contextlib.ExitStack):
             )
         return path
 
-    def session(self, proj: str, remote: bool = False) -> subprocess.Popen:
-        """A claude started outside the launcher: at the desk, or with --remote-control.
-        It blocks on its stdin, so closing the world ends it."""
+    def session(
+        self, proj: str, remote: bool = False, prompt: str = ""
+    ) -> subprocess.Popen:
+        """A claude started outside the launcher: at the desk, with a prompt or not, or with
+        --remote-control. It blocks on its stdin, so closing the world ends it."""
         argv = [str(self.bin / "claude"), "-c", "read _"]
-        if remote:
-            argv += ["x", "--remote-control", proj]
+        if remote:  # what ps shows of it reads as claude -c --remote-control PROJ
+            argv[-1] = f" --remote-control {proj} 2>/dev/null || read _"
+        if prompt:  # bash runs the file its first argument names
+            argv[1:] = prompt.split()
+            (self.projects / proj / argv[1]).write_text("read _\n")
         child = subprocess.Popen(argv, cwd=self.projects / proj, stdin=subprocess.PIPE)
         self.enter_context(child)
         # collected as it dies: a zombie still answers the server's "is it gone yet"

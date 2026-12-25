@@ -68,12 +68,24 @@ func (s *Server) hasSession(sess string) bool {
 	return s.tmux("has-session", "-t", "="+sess).code == 0
 }
 
+// sessionProject is the project of a session called name. ok is false for one of another shape,
+// which is not the launcher's, and whose name would go into the page.
+func sessionProject(name string) (proj string, ok bool) {
+	name, ok = strings.CutPrefix(name, "rc-")
+	parts := strings.Split(name, "+") // a folder, or a category and a folder
+	ok = ok && len(parts) < 3
+	for _, part := range parts {
+		ok = ok && nameRE.MatchString(part)
+	}
+	return strings.ReplaceAll(name, "+", "/"), ok
+}
+
 // runningSessions is the set of projects with a live rc-* session.
 func (s *Server) runningSessions() map[string]bool {
 	out := map[string]bool{}
 	for _, line := range strings.Split(s.tmux("list-sessions", "-F", "#{session_name}").out, "\n") {
-		if name, ok := strings.CutPrefix(line, "rc-"); ok {
-			out[strings.ReplaceAll(name, "+", "/")] = true
+		if proj, ok := sessionProject(line); ok {
+			out[proj] = true
 		}
 	}
 	return out
@@ -98,9 +110,11 @@ func (s *Server) gracefulStop(sess string, wait time.Duration) bool {
 	return !s.hasSession(sess)
 }
 
-// newSession starts argv detached in tmux, letting tmux's own stderr reach the log.
-func (s *Server) newSession(args []string) bool {
+// newSession starts argv detached in tmux, letting tmux's own stderr reach the log. The session
+// takes the folder tmux is called in: tmux would expand a # in one given with -c.
+func (s *Server) newSession(dir string, args []string) bool {
 	cmd := exec.Command(s.tmuxBin(), args...)
+	cmd.Dir = dir
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	return cmd.Run() == nil

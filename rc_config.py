@@ -27,13 +27,12 @@ from datetime import datetime
 from pathlib import Path
 
 from rc_claude import MT
+from rc_paths import NAME_RE, real_dir
 
 # realpath'd, like SHARE below: the desk scan and takeover compare cwds read back from
 # lsof / /proc (always physical) against this prefix, and a symlinked or trailing-slashed
 # ~/projects would silently match nothing.
-PARENT = os.path.realpath(
-    os.path.expanduser(os.environ.get("RC_PROJECTS_PARENT", "~/projects"))
-)
+PARENT = real_dir(os.environ.get("RC_PROJECTS_PARENT", "~/projects"))
 GIT = os.environ.get("RC_GIT_BIN", "git")
 
 
@@ -73,13 +72,13 @@ CLAUDE_PROJECTS = Path(os.path.expanduser("~/.claude/projects"))
 
 
 def _build_stamp(root: Path = Path(__file__).parent) -> str:
-    """A 12-hex hash over the shipped rc_*.py bundle beside this file: it changes iff any
-    shipped source does (all rc_*.py, not only the launcher's import closure — a reload
-    re-execs everything), needs no git and no build step, recomputed at import. Blank when
-    no source is readable, so /version answers instead of crashing."""
+    """A 12-hex hash over the shipped rc_* bundle beside this file: it changes iff any
+    shipped source does (all of them, the page scripts too, not only the launcher's import
+    closure — a reload re-execs everything), needs no git and no build step, recomputed at
+    import. Blank when no source is readable, so /version answers instead of crashing."""
     h = hashlib.sha256()
     try:
-        sources = sorted(root.glob("rc_*.py"))
+        sources = sorted([*root.glob("rc_*.py"), *root.glob("rc_*.js")])
         for p in sources:
             h.update(p.read_bytes())
     except OSError:
@@ -101,10 +100,6 @@ GIT_STATUS_TIMEOUT = float(os.environ.get("RC_GIT_STATUS_TIMEOUT", "3"))
 # desk-session scan is cached this long
 DESK_TTL = float(os.environ.get("RC_DESK_TTL", "10"))
 LOGIN_TTL = 60.0  # `claude auth status` spawns a process; the phone polls every 5s
-
-NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*\Z")  # must start alphanumeric: no dot
-# (rc-<name>.pane is an untargetable tmux session), no leading _ or - (meta/scratch dirs like
-# _archive shouldn't list as projects; a leading - is a shell/tmux arg-injection shape)
 
 
 def _escape(m: re.Match[str]) -> str:
@@ -181,7 +176,7 @@ def _root_lines() -> list[str]:
         if p.strip()
     ]
     from_file: list[str] = []
-    with contextlib.suppress(OSError, json.JSONDecodeError):
+    with contextlib.suppress(OSError, ValueError):  # not JSON, or not text
         data = json.loads(ROOTS_FILE.read_text())
         if isinstance(data, list):
             from_file = [p for p in data if isinstance(p, str)]
@@ -196,7 +191,7 @@ def extra_roots() -> dict[str, str]:
     crashes. PARENT is never here, so a flat project can't be shadowed."""
     out: dict[str, str] = {}
     for raw in _root_lines():
-        path = os.path.realpath(os.path.expanduser(raw.strip()))
+        path = real_dir(raw.strip())
         label = os.path.basename(path)
         if (
             not NAME_RE.match(label)
@@ -213,11 +208,13 @@ def extra_roots() -> dict[str, str]:
 
 def configured_root_labels() -> set[str]:
     """Basenames of every root the config names — even one currently invalid (a down mount) —
-    so create() can't mkdir PARENT/<label> and permanently shadow a root that's just offline."""
-    return {
-        os.path.basename(os.path.realpath(os.path.expanduser(r.strip())))
-        for r in _root_lines()
-    }
+    so create() can't mkdir PARENT/<label> and permanently shadow a root that's just offline.
+    Casefolded: on a disk that ignores case, a project in any case takes the label's place."""
+    return {os.path.basename(real_dir(r.strip())).casefold() for r in _root_lines()}
+
+
+# read, check and write are one step, else one of two roots added at once is lost
+_ROOTS_LOCK = threading.Lock()
 
 
 def add_root(raw: str) -> tuple[str, str | None]:
@@ -226,7 +223,7 @@ def add_root(raw: str) -> tuple[str, str | None]:
     resolved, so a symlinked root can't later escape a prefix check."""
     if not raw.strip():
         return "badpath", "empty path"
-    path = os.path.realpath(os.path.expanduser(raw.strip()))
+    path = real_dir(raw.strip())
     if _forbidden_root(path) or not os.path.isdir(path):
         return "badpath", "not a usable directory (or a forbidden/overlapping location)"
     try:
@@ -240,6 +237,11 @@ def add_root(raw: str) -> tuple[str, str | None]:
         return "badpath", "the directory name must start with a letter or digit"
     if label in GROUPS or os.path.isdir(os.path.join(PARENT, label)):
         return "collision", f"'{label}' already names a group or a project"
+    with _ROOTS_LOCK:
+        return _append_root(label, path)
+
+
+def _append_root(label: str, path: str) -> tuple[str, str | None]:
     current = extra_roots()
     if current.get(label) == path:
         return "exists", None
@@ -253,16 +255,20 @@ def add_root(raw: str) -> tuple[str, str | None]:
         ):
             return "collision", f"overlaps an existing root ({other})"
     try:
-        existing: list = []
-        with contextlib.suppress(OSError, json.JSONDecodeError):
-            data = json.loads(ROOTS_FILE.read_text())
-            existing = data if isinstance(data, list) else []
-        ROOTS_FILE.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=str(ROOTS_FILE.parent), prefix="roots.")
+        text = ROOTS_FILE.read_text() if ROOTS_FILE.exists() else ""
+        existing = json.loads(text) if text.strip() else []
+        if not isinstance(existing, list):
+            raise ValueError("not a list")
+    except (OSError, ValueError) as e:  # writing over it would lose the roots it names
+        return "failed", f"{ROOTS_FILE} does not read as a list of folders: {e}"
+    file = Path(os.path.realpath(ROOTS_FILE))  # a linked one stays a link
+    try:
+        file.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=file.parent, prefix="roots.")
         try:
             with os.fdopen(fd, "w") as f:
                 json.dump([*existing, path], f)
-            os.replace(tmp, ROOTS_FILE)
+            os.replace(tmp, file)
         except OSError as e:
             with contextlib.suppress(OSError):
                 os.unlink(tmp)
