@@ -161,8 +161,8 @@ before the app.
 2. v1 goes in its own module with its own token check, on the HTTPS port. Today's routes are not
    touched. Both sides call the same session and share functions, so the share's boundary stays
    in one place.
-3. The app moves its uploads and downloads, then the files screen, then the launcher screen. The
-   WebView goes last.
+3. The app gets its client first (done 2026-12-25), then the launcher screen, which is the
+   smallest use of it, then files, uploads and downloads. The WebView goes last.
 4. Each old route goes once its known clients have moved and no request for it has come in 30
    days. The log records only changes and failures, so first add a per-route count. A script
    that only reads `/status` leaves no trace today.
@@ -182,8 +182,9 @@ against the versions chosen before relying on them.
 3. Whether the web pages stay for desktop browsers once the app is native.
 4. Whether scripts move to v1 with tokens of their own. `/launch`, `/stop` and `/status` cannot go
    before they do.
-5. Whether the app may take its first libraries, OkHttp and kotlinx-serialization. The generated
-   client needs them.
+5. Decided 2026-12-25: the app takes libraries. OkHttp and kotlinx-serialization for the
+   generated client, Jetpack Compose for the screens, and Conscrypt, because Android's own TLS
+   has no post-quantum key exchange yet on current phones.
 6. Which models the picker shows. Recommended: every short name the server knows.
 7. Decided 2026-12-24: `/roots` is not in v1. A token holder could list folder names, git branch
    and dirty state of any readable directory, and nothing removes a root. Roots are added on the

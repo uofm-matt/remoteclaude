@@ -6,7 +6,8 @@ own HOME, token, projects, share and tmux socket, and a stand-in claude, so noth
 see or stop a real session: the process scan does list this machine's own claudes, but none
 of them runs under this world's projects directory, and a stop only signals pids that do.
 
-    python3 -m tests.contract.world CMD...   runs CMD with RC_BASE and RC_TOKEN set
+    python3 -m tests.contract.world CMD...   runs CMD with RC_BASE and RC_TOKEN set, and for
+                                             v1 RC_TLS_BASE, RC_TLS_CA and RC_DEVICE_TOKEN
 """
 
 import contextlib
@@ -249,6 +250,9 @@ def main() -> int:
             "RC_BASE": w.base,
             "RC_TOKEN": TOKEN,
             "RC_ROOT": str(w.root),
+            "RC_TLS_BASE": f"https://127.0.0.1:{w.tls_port}",
+            "RC_TLS_CA": str(w.root / "cert.pem"),
+            "RC_DEVICE_TOKEN": DEVICE_TOKEN,
         }
         code = subprocess.run(sys.argv[1:], env=env).returncode
         sys.stderr.write("--- server log\n" + w.log.read_text())

@@ -62,7 +62,7 @@ a single buffered PUT.
 
 ## Build
 
-Needs the Android SDK, JDK 17, and Gradle 8.7 (AGP 8.5). Easiest path is Android
+Needs the Android SDK 37, JDK 17, and Gradle 9.9.4 (AGP 9.5). Easiest path is Android
 Studio.
 
 - **Android Studio:** File → Open → this `android/` folder, let it sync (it provides
@@ -72,10 +72,25 @@ Studio.
   it once, then build:
   ```sh
   cd android
-  gradle wrapper            # one-time, needs a system Gradle >= 8.7
+  gradle wrapper            # one-time, needs a system Gradle >= 9.6
   ./gradlew assembleDebug
   ```
   APK lands at `app/build/outputs/apk/debug/app-debug.apk`.
+- **After changing a dependency:** `gradle/verification-metadata.xml` holds the checksum of
+  every library and plugin, and a build stops at one it does not list. Write them again on
+  Linux, which is where CI builds, and read the diff:
+  ```sh
+  gradle --write-verification-metadata sha256 testDebugUnitTest assembleDebug
+  ```
+
+### The API client
+
+Each build generates the Kotlin client from `api/v1.yaml` (`generateClient` in
+`app/build.gradle.kts`), so nothing generated is checked in. `Server.kt` wraps it, adds the two
+calls that stream a file, and turns every failure into one kind of error.
+`./android/contract-test.sh` runs it against a real Go server in the contract suite's sealed
+world, and so does CI, also when only `api/v1.yaml` or `go/` changes. The app does not use the
+client yet.
 
 `minSdk` is 29 (Android 10), which keeps `/files` downloads permission-free.
 
@@ -121,5 +136,5 @@ Mac's LAN IP. The Mac still runs no Tailscale.
   variable alone moves nothing: the app uses HTTPS once its URL is an `https://` one.
 - Tapping a file in `/files` downloads it (non-renderable files) or previews it
   (PDF/image), via `DownloadManager` with the auth cookie attached.
-- No third-party dependencies — just the Android SDK and Kotlin stdlib, matching the
-  launcher's stdlib-only ethos.
+- Libraries: OkHttp and kotlinx-serialization, which the generated client needs. The launcher
+  itself stays stdlib-only.
