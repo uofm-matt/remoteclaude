@@ -21,15 +21,6 @@ const (
 	rcpartExt   = ".rcpart"
 )
 
-func init() {
-	// The sweeper starts with the process, like the Python one, from its own read of the
-	// RC_* environment, so main.go needs no hook. It stays off when there is no token,
-	// because main exits in that case.
-	if cfg := loadConfig(); cfg.Token != "" {
-		go sweepLoop(cfg.Share)
-	}
-}
-
 func isRcpart(name string) bool {
 	return len(name) >= len(rcpartExt) && strings.EqualFold(name[len(name)-len(rcpartExt):], rcpartExt)
 }
@@ -148,8 +139,18 @@ var finished = struct {
 	order []string
 }{m: map[string]finishedUpload{}}
 
+// finalizeUpload renames a complete temp into place and remembers what it became. When that
+// fails the temp gives up its last byte: HEAD reports its size, and a client that finds every
+// byte there takes the file as stored. One byte short, it sends that and the rename runs again.
 func finalizeUpload(tmp, target string) error {
 	if err := os.Rename(tmp, target); err != nil {
+		// O_NOFOLLOW: by now the name may be a link to a file outside the share
+		if f, openErr := os.OpenFile(tmp, os.O_WRONLY|syscall.O_NOFOLLOW, 0); openErr == nil {
+			if fi, statErr := f.Stat(); statErr == nil && fi.Size() > 0 {
+				_ = f.Truncate(fi.Size() - 1)
+			}
+			_ = f.Close()
+		}
 		return err
 	}
 	if tmp == target+rcpartExt { // without an X-Rc-Id the key is only the name

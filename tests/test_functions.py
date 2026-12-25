@@ -21,12 +21,14 @@ import subprocess
 import rc_config
 import rc_desk
 import rc_git
+import rc_http
 import rc_launcher
 import rc_sessions
 import rc_share
 import rc_state
 import rc_templates
 import rc_tmux
+import rc_trust
 
 from tests._harness import env, restore_globals
 
@@ -229,7 +231,6 @@ class FunctionTest(unittest.TestCase):
         base = os.path.dirname(rc_config.PARENT)
         good = os.path.join(base, "wf")
         os.makedirs(good)
-        real = rc_sessions.json.dump if False else None  # noqa: F841 (placeholder)
         import rc_config as _c
 
         orig = _c.json.dump
@@ -391,7 +392,10 @@ class FunctionTest(unittest.TestCase):
         stamp = rc_config._build_stamp(d)
         self.assertEqual(len(stamp), 12)  # kills the [:12] -> [:8] mutant
         (d / "rc_a.py").write_text("a = 999\n")  # source changed
-        self.assertNotEqual(rc_config._build_stamp(d), stamp)  # ...so the stamp changed
+        changed = rc_config._build_stamp(d)
+        self.assertNotEqual(changed, stamp)  # ...so the stamp changed
+        (d / "rc_c.js").write_text("c = 3\n")  # a page script ships too
+        self.assertNotEqual(rc_config._build_stamp(d), changed)
         self.assertEqual(
             rc_config._build_stamp(Path(self.tmp, "empty")), ""
         )  # no rc_*.py
@@ -420,9 +424,7 @@ class FunctionTest(unittest.TestCase):
             th.join(5)
         data = json.loads(Path(rc_config.CLAUDE_JSON).read_text())  # never torn
         trusted = data.get("projects", {})
-        # last-writer-wins can drop some flags (benign — re-added next launch), but the file
-        # is always valid and at least one project is trusted; the pre-fix shared temp tore it
-        self.assertTrue(trusted)
+        self.assertEqual(len(trusted), n)  # and no launch wrote over another's flag
         self.assertEqual(
             [
                 f
@@ -441,9 +443,9 @@ class FunctionTest(unittest.TestCase):
         def _boom(*a, **k):
             raise OSError("No space left on device")
 
-        real_dump = rc_sessions.json.dump
-        rc_sessions.json.dump = _boom
-        self.addCleanup(setattr, rc_sessions.json, "dump", real_dump)
+        real_dump = rc_trust.json.dump
+        rc_trust.json.dump = _boom
+        self.addCleanup(setattr, rc_trust.json, "dump", real_dump)
         rc_sessions.ensure_trusted("p")  # must not raise
         self.assertEqual(Path(rc_config.CLAUDE_JSON).read_text(), "{}")  # untouched
         self.assertEqual(
@@ -561,7 +563,7 @@ class FunctionTest(unittest.TestCase):
         socketserver.BaseServer.handle_error = lambda self, req, addr: reached.append(
             (req, addr)
         )
-        srv = rc_launcher.Server(("127.0.0.1", 0), rc_launcher.Handler)
+        srv = rc_http.Server(("127.0.0.1", 0), rc_launcher.Handler)
         self.addCleanup(srv.server_close)
         try:
             raise ConnectionResetError("client RST")

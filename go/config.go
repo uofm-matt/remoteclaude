@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -48,17 +49,6 @@ func expand(p string) string {
 	return p
 }
 
-func realpath(p string) string {
-	p = expand(p)
-	if r, err := filepath.EvalSymlinks(p); err == nil {
-		return r
-	}
-	if abs, err := filepath.Abs(p); err == nil {
-		return abs
-	}
-	return p
-}
-
 func envFloat(key string, def float64) float64 {
 	if v, err := strconv.ParseFloat(os.Getenv(key), 64); err == nil {
 		return v
@@ -76,8 +66,8 @@ func envInt(key string, def int) int {
 func loadConfig() *Config {
 	home, _ := os.UserHomeDir()
 	c := &Config{
-		Parent:       realpath(env("RC_PROJECTS_PARENT", "~/projects")),
-		Share:        realpath(env("RC_SHARE_DIR", "~/rc-share")),
+		Parent:       realDir(env("RC_PROJECTS_PARENT", "~/projects")),
+		Share:        realpathFull(env("RC_SHARE_DIR", "~/rc-share")),
 		TokenFile:    expand(env("RC_LAUNCHER_TOKEN_FILE", "~/.config/rc-launcher/token")),
 		RootsFile:    expand(env("RC_LAUNCHER_ROOTS_FILE", "~/.config/rc-launcher/roots.json")),
 		SettingsFile: expand(env("RC_LAUNCHER_SETTINGS_FILE", "~/.config/rc-launcher/settings.json")),
@@ -87,7 +77,7 @@ func loadConfig() *Config {
 		GitTTL:       envFloat("RC_GIT_TTL", 30),
 		DeskTTL:      envFloat("RC_DESK_TTL", 10),
 		GitBin:       env("RC_GIT_BIN", "git"),
-		TmuxBin:      env("RC_TMUX_BIN", "tmux"),
+		TmuxBin:      cmp.Or(os.Getenv("RC_TMUX_BIN"), "tmux"), // install.sh writes "" when it finds none
 		ClaudeBin:    expand(env("RC_CLAUDE_BIN", "~/.local/bin/claude")),
 		Model:        os.Getenv("RC_MODEL"),
 		Groups:       map[string]bool{},

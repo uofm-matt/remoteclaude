@@ -247,8 +247,8 @@ return r.ok;}
 var PEND=[],SENDING=[],qbox=document.getElementById('q'),go=document.getElementById('go');
 var picker=document.getElementById('f');
 // pull-to-refresh (the shared overlay) asks first, and the delete reload waits, while a batch
-// sends: a reload would drop the batch and anything queued behind it
-window.rcBusy=function(){return SENDING.length>0;};
+// sends or a download is being collected: a reload would drop either
+window.rcBusy=function(){return SENDING.length>0||BUSY;};
 function showQ(){qbox.hidden=!PEND.length||SENDING.length>0;
 go.textContent='upload '+PEND.length+' ('+hum(PEND.reduce(function(n,f){return n+f.size;},0))+')';}
 // The share's disk is case-insensitive (APFS), so two names that differ only in case or
@@ -279,7 +279,7 @@ try{for(var i=0;i<SENDING.length;i++){if(await uploadFile(SENDING[i]))ok++;else 
 catch(e){left=left.concat(SENDING.slice(i));}  // a throw fails the rest, never wedges it
 // a pick that got past the locked picker is kept behind the failures, never dropped
 SENDING=[];picker.disabled=false;PEND=left.concat(PEND);
-if(!PEND.length){location.reload();return;}
+if(!PEND.length&&!BUSY){location.reload();return;}  // BUSY: a download, which a reload ends
 showQ();ut.textContent='+ add files';
 statusLater(left.length?ok+' uploaded, '+left.length+' failed \u2014 tap upload to retry':ok+' uploaded');});
 document.querySelectorAll('li:not(.dir):not(.empty)').forEach(function(li){
@@ -296,14 +296,14 @@ if(IS_APP){download(a);return;}
 if(OLD_APP||e.metaKey||e.ctrlKey||e.shiftKey||VIEWABLE.test(a.getAttribute('href')))return;  // native
 e.preventDefault();if(!BUSY)download(a);});});
 async function del(a){
-if(window.rcBusy()){statusLater('wait for the upload to finish');return;}
+if(window.rcBusy()){statusLater('wait for the transfer to finish');return;}
 var name=a.querySelector('.nm').textContent;
 if(!confirm('Delete '+name+'?'))return;
 try{var r=await fetch(a.getAttribute('href'),{method:'DELETE'});
 if(!r.ok){statusLater('\u2717 could not delete '+name);return;}
 // a batch may have run while the DELETE was in flight: a reload would drop it or the
 // failures it re-queued, so drop just the row
-if(SENDING.length||PEND.length)a.closest('li').remove();else location.reload();}
+if(window.rcBusy()||PEND.length)a.closest('li').remove();else location.reload();}
 catch(e){statusLater('\u2717 could not delete '+name);}}
 var UL=document.querySelector('ul');
 function getSort(){try{return JSON.parse(localStorage.getItem('rc_sort'))||{k:'t',d:-1}}catch(e){return{k:'t',d:-1}}}
@@ -330,7 +330,7 @@ addEventListener('touchstart',function(e){if(se.scrollTop<=0){y0=e.touches[0].cl
 addEventListener('touchmove',function(e){if(!a)return;dy=e.touches[0].clientY-y0;
 if(dy>0&&se.scrollTop<=0){b.style.height=Math.min(dy*0.5,46)+'px';b.textContent=dy>T?'\u21bb release to refresh':'\u21bb pull to refresh';}else{a=false;b.style.height='0';}},{passive:true});
 addEventListener('touchend',function(){if(!a)return;a=false;
-if(dy>T&&window.rcBusy&&window.rcBusy()&&!confirm('An upload is running. Stop it and reload?')){
+if(dy>T&&window.rcBusy&&window.rcBusy()&&!confirm('A transfer is running. Stop it and reload?')){
 b.style.height='0';return;}
 if(dy>T){b.style.height='46px';b.textContent='\u21bb refreshing\u2026';location.reload();}else{b.style.height='0';}});})();
 </script>

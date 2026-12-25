@@ -8,6 +8,7 @@ probes tolerate a missing binary.
 
 import contextlib
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -75,6 +76,41 @@ def _alive(pid: int) -> bool:
     return True
 
 
+# options whose value is always there and never holds a space, and options without one
+_ONE_WORD_VALUE = frozenset(
+    ("--model", "--fallback-model", "--permission-mode", "--effort", "--session-id")
+)
+_NO_VALUE = frozenset(
+    "--continue -c --fork-session --dangerously-skip-permissions --verbose".split()
+)
+
+
+def _is_remote(command: str) -> bool:
+    """Whether a claude command line, as ps prints it, is a remote-control server: the option
+    (--remote-control or --rc) or the subcommand.
+    ps joins the arguments with spaces, so a prompt or an option's value that only mentions
+    the words looks much the same, and a plain /stop would kill that desk session. The words
+    therefore count only behind options known to end before them, and the subcommand only
+    with nothing or an option behind it. Every other doubt ends as a desk session, which
+    stays. A prompt that starts just like the subcommand ("rc --help says ...") is taken for
+    it: ps shows no difference."""
+    words = command.split()
+    # a claude that is a script runs as its interpreter's argument: /bin/sh /x/claude --model ...
+    program = (n for n, w in enumerate(words) if os.path.basename(w) == "claude")
+    rest = iter(words[next(program, 0) + 1 :])
+    for arg in rest:
+        name = arg.split("=")[0]
+        if name in ("--remote-control", "--rc"):
+            return True
+        if arg in _ONE_WORD_VALUE:
+            next(rest, None)
+        elif name not in _ONE_WORD_VALUE | _NO_VALUE:
+            return arg in ("remote-control", "rc") and bool(
+                re.match("$|--?[a-z]", next(rest, ""))
+            )
+    return False
+
+
 def _claude_pids() -> list[tuple[int, str, bool | None]]:
     """(pid, cwd, is_rc) of every live claude — is_rc marks a remote-control server, and is
     None when ps would not say. One scan feeds every consumer (the desk badge/takeover take
@@ -94,7 +130,7 @@ def _claude_pids() -> list[tuple[int, str, bool | None]]:
         return []
     listed = _lines([PS, "-ww", "-o", "pid=", "-o", "command=", "-p", ",".join(pids)])
     is_rc = {
-        row[0]: "remote-control" in row[1]
+        row[0]: _is_remote(row[1])
         for ln in listed
         if len(row := ln.split(None, 1)) == 2
     }

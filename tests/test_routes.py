@@ -21,6 +21,7 @@ import rc_tmux
 import rc_templates
 
 from tests._harness import (
+    launched_command,
     ServerCase,
     desk,
     proc,
@@ -370,7 +371,11 @@ class RouteTest(ServerCase):
         self.assertEqual(status, 200)
         self.assertEqual(
             json.loads(body),
-            {"status": "failed", "proj": "p", "reason": "untrusted dir"},
+            {
+                "status": "failed",
+                "proj": "p",
+                "reason": "untrusted dir; it said: please trust this workspace",
+            },
         )
 
     def test_launch_route_accepts_a_model_alias(self):
@@ -383,7 +388,9 @@ class RouteTest(ServerCase):
         status, body = self.get("/launch?proj=p&model=opus&json=1")
         self.assertEqual(json.loads(body)["status"], "launched")
         newsession = next(c for c in calls if "new-session" in " ".join(map(str, c)))
-        self.assertIn("--model claude-opus-5-6 --remote-control", newsession[-1])
+        self.assertIn(
+            "--model claude-opus-5-6 --remote-control", launched_command(newsession)
+        )
 
     def test_launch_route_opus5_alias_keeps_the_previous_opus(self):
         os.makedirs(os.path.join(rc_config.PARENT, "p"))
@@ -393,7 +400,9 @@ class RouteTest(ServerCase):
         self.responses = spawn_ok()
         self.get("/launch?proj=p&model=opus5&json=1")
         newsession = next(c for c in calls if "new-session" in " ".join(map(str, c)))
-        self.assertIn("--model claude-opus-5 --remote-control", newsession[-1])
+        self.assertIn(
+            "--model claude-opus-5 --remote-control", launched_command(newsession)
+        )
 
     def test_launch_route_unknown_model_fails_with_allowed_list(self):
         # a bad ?model= is rejected before any tmux call; the reason names what is accepted
@@ -419,7 +428,9 @@ class RouteTest(ServerCase):
         d = json.loads(self.get("/create?proj=newp&model=opus")[1])
         self.assertEqual((d["status"], d["launch"]), ("created", "launched"))
         newsession = next(c for c in calls if "new-session" in " ".join(map(str, c)))
-        self.assertIn("--model claude-opus-5-6 --remote-control", newsession[-1])
+        self.assertIn(
+            "--model claude-opus-5-6 --remote-control", launched_command(newsession)
+        )
 
     def test_create_route_on_an_existing_project_says_the_model_was_not_applied(self):
         os.makedirs(os.path.join(rc_config.PARENT, "newp"))
@@ -454,7 +465,10 @@ class RouteTest(ServerCase):
         self.assertEqual(status, 200)
         payload = json.loads(body)
         self.assertEqual((payload["status"], payload["launch"]), ("created", "failed"))
-        self.assertEqual(payload["launch_reason"], "untrusted dir")
+        self.assertEqual(
+            payload["launch_reason"],
+            "untrusted dir; it said: please trust this workspace",
+        )
 
     def test_launch_without_json_renders_the_page(self):
         # the browser form (no json=1) gets the launcher page back, not JSON

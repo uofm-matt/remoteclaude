@@ -18,7 +18,15 @@ import rc_sessions
 import rc_settings
 import rc_tmux
 
-from tests._harness import MockedToolsCase, desk, env, keep, proc, spawn_ok
+from tests._harness import (
+    MockedToolsCase,
+    desk,
+    env,
+    keep,
+    launched_command,
+    proc,
+    spawn_ok,
+)
 
 
 class OrchestrationTest(MockedToolsCase):
@@ -122,7 +130,7 @@ class OrchestrationTest(MockedToolsCase):
 
     def test_death_reason_classifies(self):
         self.responses = {"capture-pane": proc(stdout="please trust this workspace\n")}
-        self.assertEqual(rc_sessions.death_reason("s"), "untrusted dir")
+        self.assertIn("untrusted dir; it said: ", rc_sessions.death_reason("s"))
         self.responses = {"capture-pane": proc(stdout="you are logged out\n")}
         self.assertIn("login expired", rc_sessions.death_reason("s"))
         self.responses = {
@@ -253,7 +261,14 @@ class OrchestrationTest(MockedToolsCase):
         status, reason = rc_sessions.launch("proj")
         self.assertEqual(status, "failed")
         self.assertIn("new-session", reason)
-        self.assertFalse(any("remain-on-exit" in c for c in self._cmds()))
+        # tmux drops the set-option that follows a new-session that failed
+        self.assertFalse(
+            any(
+                c.count("remain-on-exit")
+                for c in self._cmds()
+                if "new-session" not in c
+            )
+        )
 
     def test_launch_fresh_success(self):
         # fresh path — nothing live, so launch spawns
@@ -269,14 +284,13 @@ class OrchestrationTest(MockedToolsCase):
         )
         self.assertIn("RC_PROJECT=proj", newsession)  # the hook and badge key on it
         self.assertEqual(
-            newsession[-1],  # the exact claude command tmux is told to run —
+            launched_command(
+                newsession
+            ),  # the exact claude command tmux is told to run —
             f"{rc_sessions.CLAUDE} --model {rc_settings.MODEL} --remote-control {rc_sessions.rc_name('proj')}",
         )  # flag form: local-first
         # rooted in the project dir (same-dir is load-bearing) and tagged so the state hook fires
-        self.assertEqual(
-            newsession[newsession.index("-c") + 1],
-            os.path.join(rc_config.PARENT, "proj"),
-        )
+        self.assertEqual(self.started_in, os.path.join(rc_config.PARENT, "proj"))
         self.assertIn("RC_REMOTE=rc-proj", newsession)
         # remain-on-exit toggled on (a dead pane survives for death_reason) then off
         cmds = self._cmds()
@@ -317,7 +331,7 @@ class OrchestrationTest(MockedToolsCase):
             c for c in self.calls if "new-session" in " ".join(map(str, c))
         )
         self.assertEqual(
-            newsession[-1],
+            launched_command(newsession),
             f"{rc_sessions.CLAUDE} --model claude-opus-5 --remote-control {rc_sessions.rc_name('proj')}",
         )
 
@@ -378,14 +392,15 @@ class OrchestrationTest(MockedToolsCase):
             "pane_dead": proc(stdout="1\n"),
             "capture-pane": proc(stdout="Error: trust this folder first\n"),
         }
-        self.assertEqual(rc_sessions.launch("proj"), ("failed", "untrusted dir"))
+        said = "untrusted dir; it said: Error: trust this folder first"
+        self.assertEqual(rc_sessions.launch("proj"), ("failed", said))
         self.assertTrue(any("kill-session" in c for c in self._cmds()))
 
     def test_launch_resume_falls_back_to_fresh(self):
         rc_settings.RESUME, rc_settings.SPAWN = "continue", "same-dir"
         # a cli thread exists, so the resume path genuinely runs
         self._seed_desk_thread("proj")
-        panes = iter(["1\n", "0\n"])  # resume _spawn dies, fresh _spawn lives
+        panes = iter(["1\n", "0\n", "0\n"])  # resume dies, fresh lives (two looks)
 
         def run(cmd, **kw):
             self.calls.append(cmd)
@@ -403,7 +418,11 @@ class OrchestrationTest(MockedToolsCase):
         self.assertEqual(
             rc_sessions.launch("proj", "claude-opus-5"), ("launched", None)
         )
-        spawns = [c[-1] for c in self.calls if "new-session" in " ".join(map(str, c))]
+        spawns = [
+            launched_command(c)
+            for c in self.calls
+            if "new-session" in " ".join(map(str, c))
+        ]
         self.assertEqual(len(spawns), 2)
         self.assertIn(
             "--model claude-opus-5 --continue", spawns[0]
@@ -421,7 +440,11 @@ class OrchestrationTest(MockedToolsCase):
         rc_settings.RESUME, rc_settings.SPAWN = "continue", "same-dir"
         self.responses = spawn_ok()
         self.assertEqual(rc_sessions.launch("proj"), ("launched", None))
-        spawns = [c[-1] for c in self.calls if "new-session" in " ".join(map(str, c))]
+        spawns = [
+            launched_command(c)
+            for c in self.calls
+            if "new-session" in " ".join(map(str, c))
+        ]
         self.assertEqual(
             spawns,
             [

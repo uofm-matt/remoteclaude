@@ -25,7 +25,7 @@ addEventListener('touchstart',function(e){if(se.scrollTop<=0){y0=e.touches[0].cl
 addEventListener('touchmove',function(e){if(!a)return;dy=e.touches[0].clientY-y0;
 if(dy>0&&se.scrollTop<=0){b.style.height=Math.min(dy*0.5,46)+'px';b.textContent=dy>T?'\\u21bb release to refresh':'\\u21bb pull to refresh';}else{a=false;b.style.height='0';}},{passive:true});
 addEventListener('touchend',function(){if(!a)return;a=false;
-if(dy>T&&window.rcBusy&&window.rcBusy()&&!confirm('An upload is running. Stop it and reload?')){
+if(dy>T&&window.rcBusy&&window.rcBusy()&&!confirm('A transfer is running. Stop it and reload?')){
 b.style.height='0';return;}
 if(dy>T){b.style.height='46px';b.textContent='\\u21bb refreshing\\u2026';location.reload();}else{b.style.height='0';}});})();"""
 

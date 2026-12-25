@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -92,7 +93,7 @@ func (s *Server) ensureTrusted(proj string) {
 	st := s.st()
 	st.trustMu.Lock()
 	defer st.trustMu.Unlock()
-	file := filepath.Join(s.cfg.Home, ".claude.json")
+	file := realpathFull(filepath.Join(s.cfg.Home, ".claude.json")) // a linked one stays a link
 	b, err := os.ReadFile(file)
 	if err != nil {
 		if !os.IsNotExist(err) {
@@ -214,9 +215,17 @@ func (s *Server) hasDeskThread(proj string) bool {
 
 // ----- spawning -----
 
-// deathReason is why a just-launched session died, read from its dead pane.
+// loginWords are whole words: a folder called authors-site is not a login problem.
+var loginWords = regexp.MustCompile(`\b((un|o)?auth(enticat\w*|ori[sz]\w*)?|logged out|log in|login|credentials?)\b`)
+
+// saidMark stands between what the launcher makes of a death and the line claude left.
+const saidMark = "; it said: "
+
+// deathReason is why a just-launched session died, read from its dead pane. The guess at the
+// cause never replaces the line itself, which may be about something else.
 func (s *Server) deathReason(sess string) string {
-	out := s.tmux("capture-pane", "-t", pane(sess), "-pS", "-50").out
+	// -J: a pane is 80 columns wide, and the last piece of a wrapped error says little
+	out := s.tmux("capture-pane", "-t", pane(sess), "-pJS", "-50").out
 	lines := strings.Split(out, "\n")
 	last := ""
 	for i := len(lines) - 1; i >= 0; i-- {
@@ -226,43 +235,46 @@ func (s *Server) deathReason(sess string) string {
 		}
 	}
 	low := strings.ToLower(last)
-	if strings.Contains(low, "trust") {
-		return "untrusted dir"
-	}
-	for _, w := range []string{"auth", "logged out", "log in", "login", "credential"} {
-		if strings.Contains(low, w) {
-			return "login expired — run `claude /login` on the Mac"
-		}
-	}
 	if r := []rune(last); len(r) > 80 {
 		last = string(r[:80])
 	}
-	if last == "" {
+	switch {
+	case last == "":
 		return "exited immediately"
+	case strings.Contains(low, "trust"):
+		return "untrusted dir" + saidMark + last
+	case loginWords.MatchString(low):
+		return "login expired — run `claude /login` on the Mac" + saidMark + last
 	}
 	return last
 }
+
+// how far up from the bottom of a pane a dialog's last line and its whole body may reach
+const footerLines, dialogLines = 3, 8
 
 // settlePrompt answers a known interactive prompt in the freshly spawned session. Claude can
 // survive the liveness window stuck at a prompt the phone never sees, so the tap would read
 // "launched" while the session never registers. "" when there is no prompt or it was answered;
 // a death reason for an unknown confirm-style prompt (fail loudly, never phantom-succeed).
+// A dialog takes the place of the input box, so it is looked for at the bottom of the pane
+// only: a resumed thread may well show these words higher up.
 func (s *Server) settlePrompt(sess, proj string) string {
-	text := s.tmux("capture-pane", "-t", pane(sess), "-p").out
+	var dialog []string
+	for _, ln := range strings.Split(s.tmux("capture-pane", "-t", pane(sess), "-p").out, "\n") {
+		if ln = strings.TrimSpace(ln); ln != "" {
+			dialog = append(dialog, ln)
+		}
+	}
+	dialog = dialog[max(0, len(dialog)-dialogLines):]
+	footer := dialog[max(0, len(dialog)-footerLines):]
 	// product policy: the owner's standing "never compact, always full resume" choice
-	if strings.Contains(text, "Resume from summary") {
+	if strings.Contains(strings.Join(dialog, "\n"), "Resume from summary") {
 		s.tmux("send-keys", "-t", pane(sess), "Down", "Enter")
 		logEvent("launch", proj, "auto-confirmed FULL resume")
 		return ""
 	}
-	if strings.Contains(text, "Enter to confirm") {
-		first := "prompt"
-		for _, ln := range strings.Split(text, "\n") {
-			if ln = strings.TrimSpace(ln); ln != "" {
-				first = ln
-				break
-			}
-		}
+	if strings.Contains(strings.Join(footer, "\n"), "Enter to confirm") {
+		first := dialog[0]
 		if r := []rune(first); len(r) > 60 {
 			first = string(r[:60])
 		}
@@ -271,30 +283,55 @@ func (s *Server) settlePrompt(sess, proj string) string {
 	return ""
 }
 
+func (s *Server) paneDead(sess string) bool {
+	// one line per pane, should someone split it
+	return !slices.Contains(strings.Fields(s.tmux("list-panes", "-t", pane(sess), "-F", "#{pane_dead}").out), "0")
+}
+
+// closeDead closes a session whose claude is gone, and says why it died.
+func (s *Server) closeDead(sess string) string {
+	reason := s.deathReason(sess)
+	s.tmux("kill-session", "-t", "="+sess)
+	return reason
+}
+
+var plainWord = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
+
+// shellJoin quotes argv for the shell tmux hands it to.
+func shellJoin(argv []string) string {
+	out := make([]string, len(argv))
+	for i, a := range argv {
+		if out[i] = a; !plainWord.MatchString(a) {
+			out[i] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
+		}
+	}
+	return strings.Join(out, " ")
+}
+
 // spawn starts cmd detached in tmux, rooted in proj. "" if it is still alive after the
 // startup window, else the death reason (and the session is killed). RC dies within ~2 s on
 // any startup error (untrusted dir, expired login, nothing to --continue); remain-on-exit
 // holds the dead pane so deathReason can read why.
 func (s *Server) spawn1(sess, proj string, cmd, envOpts []string) string {
 	args := append([]string{"new-session", "-d", "-s", sess}, envOpts...)
-	args = append(args, "-c", s.projectDir(proj), strings.Join(cmd, " "))
+	args = append(args, shellJoin(cmd))
 	// in the same tmux call, so a command that exits at once still leaves its pane to read
 	args = append(args, ";", "set-option", "-t", pane(sess), "remain-on-exit", "on")
-	if !s.newSession(args) { // nonzero: the name is taken, bail
+	if !s.newSession(s.projectDir(proj), args) { // nonzero: the name is taken, bail
 		return "tmux new-session failed"
 	}
-	s.tmux("set-option", "-t", pane(sess), "remain-on-exit", "on")
 	time.Sleep(3 * time.Second)
-	if strings.TrimSpace(s.tmux("list-panes", "-t", pane(sess), "-F", "#{pane_dead}").out) != "0" {
-		reason := s.deathReason(sess)
-		s.tmux("kill-session", "-t", "="+sess)
-		return reason
+	if s.paneDead(sess) {
+		return s.closeDead(sess)
 	}
 	if reason := s.settlePrompt(sess, proj); reason != "" {
 		s.tmux("kill-session", "-t", "="+sess)
 		return reason
 	}
 	s.tmux("set-option", "-t", pane(sess), "remain-on-exit", "off")
+	if s.paneDead(sess) { // since the first look; its dead pane would count as live for good
+		return s.closeDead(sess)
+	}
 	return ""
 }
 
@@ -348,17 +385,30 @@ func contains(xs []string, v string) bool {
 	return false
 }
 
-// launch is idempotent: a project never gets a second session. If one is live in any form
-// (tmux, external RC, desk) it is ("already", kind) and nothing starts. A second launch that
-// arrives while the first is still starting is "already" too, even if the first then fails.
-// Desk and external sessions are never killed here. model pins this session's model.
-func (s *Server) launch(proj, model string) (string, string) {
+// launchNow is launch for the old routes, where a second launch that finds the first one's
+// session starting is "already" at once, even if the first then fails.
+func (s *Server) launchNow(proj, model string) (string, string) {
 	st := s.st()
 	st.mu.Lock()
-	if st.launching[proj] {
-		st.mu.Unlock()
+	starting := st.launching[proj]
+	st.mu.Unlock()
+	if starting {
 		return "already", "tmux"
 	}
+	defer s.lockProject(proj)()
+	return s.launch(proj, model)
+}
+
+// launch is idempotent: a project never gets a second session. If one is live in any form
+// (tmux, external RC, desk) it is ("already", kind) and nothing starts. Desk and external
+// sessions are never killed here. model pins this session's model. The caller holds the
+// project's lock.
+func (s *Server) launch(proj, model string) (string, string) {
+	if kind := s.liveKind(proj); kind != "" {
+		return "already", kind
+	}
+	st := s.st()
+	st.mu.Lock()
 	st.launching[proj] = true
 	st.mu.Unlock()
 	defer func() {
@@ -367,10 +417,8 @@ func (s *Server) launch(proj, model string) (string, string) {
 		st.mu.Unlock()
 	}()
 
-	if kind := s.liveKind(proj); kind != "" {
-		return "already", kind
-	}
 	sess := sessionName(proj)
+	s.forgetStates(proj)
 	s.ensureTrusted(proj)
 	if snap := s.snapshot(proj); snap != "" {
 		logEvent("snap", proj, snap)
@@ -399,9 +447,11 @@ func (s *Server) launch(proj, model string) (string, string) {
 // it falls through to an external remote-control session and kills it. A desk claude is never
 // reaped here: that stays the explicit desk x. "idle" when there is nothing to close.
 func (s *Server) stop(proj string) (string, string) {
+	defer s.lockProject(proj)()
 	sess := sessionName(proj)
 	if s.hasSession(sess) {
 		if s.gracefulStop(sess, time.Duration(s.cfg.StopWait*float64(time.Second))) {
+			s.forgetStates(proj)
 			s.st().desk.invalidate() // else its cached scan now badges as extrc
 			return "stopped", ""
 		}
@@ -438,7 +488,8 @@ func (s *Server) pidStop(proj string, kind int, event string) (string, string) {
 func (s *Server) sessionVerb(w http.ResponseWriter, r *http.Request, q url.Values) {
 	path := r.URL.Path
 	proj := q.Get("proj")
-	if !contains(s.projects(), proj) {
+	// a session outlives its project's folder, and must still be closable
+	if known := contains(s.projects(), proj) || path == "/stop" && s.runningSessions()[proj]; !known {
 		s.jsonError(w, r, 404, "unknown project", false, nil)
 		return
 	}
@@ -452,7 +503,7 @@ func (s *Server) sessionVerb(w http.ResponseWriter, r *http.Request, q url.Value
 	} else {
 		wantModel = q.Get("model") // optional per-launch model; "" means the pin
 		if model, ok := s.resolveModel(wantModel); ok {
-			status, reason = s.launch(proj, model)
+			status, reason = s.launchNow(proj, model)
 		} else { // never pass an unrecognized value through to argv
 			status, reason = "failed", unknownModelReason(wantModel)
 		}
@@ -496,7 +547,7 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request, q url.Values) {
 		payload["note"] = "model not applied; the project already exists"
 	}
 	if status == "created" {
-		lstatus, lreason := s.launch(proj, model)
+		lstatus, lreason := s.launchNow(proj, model)
 		logEvent("launch", proj, lstatus)
 		payload["launch"] = lstatus
 		if lreason != "" {
