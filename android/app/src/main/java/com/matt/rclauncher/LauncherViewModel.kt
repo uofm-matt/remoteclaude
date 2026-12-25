@@ -1,0 +1,135 @@
+package com.matt.rclauncher
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.matt.rclauncher.api.models.ProjectResult
+import com.matt.rclauncher.api.models.SettingsRequest
+import com.matt.rclauncher.api.models.Status
+import com.matt.rclauncher.api.models.StopRequest
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+internal data class LauncherState(
+    /** The last answer, which stays on screen while later ones fail. */
+    val status: Status? = null,
+    val problem: ServerProblem? = null,
+    /** The projects with a request on its way, and what it does. */
+    val busy: Map<String, String> = emptyMap(),
+    /** The model a launch asks for, or null for the server's default. Not kept: a costly one
+     *  picked last week should not be used by accident. */
+    val model: String? = null,
+)
+
+/** The launcher screen: the status, asked every 5 seconds, and what a tap does. */
+internal class LauncherViewModel(application: Application) : AndroidViewModel(application) {
+    private val app = application as RcApp
+    private val current = MutableStateFlow(LauncherState())
+    val state: StateFlow<LauncherState> = current.asStateFlow()
+    private val said = Channel<String>(Channel.BUFFERED)
+    val messages = said.receiveAsFlow()
+
+    // Requests for the status are numbered, and one numbered [shown] or less is too old to show.
+    // Both are read and written on the main thread.
+    private var asked = 0
+    private var shown = 0
+
+    init {
+        viewModelScope.launch { app.server.collect { current.value = LauncherState() } }
+    }
+
+    /** Runs until it is cancelled, which is when the screen goes out of sight. */
+    suspend fun poll() {
+        while (true) {
+            refresh()
+            delay(POLL_MS)
+        }
+    }
+
+    suspend fun refresh() {
+        val server = app.server.value ?: return
+        val mine = ++asked
+        fun show(change: (LauncherState) -> LauncherState) {
+            if (server !== app.server.value || mine <= shown) return
+            shown = mine
+            current.update(change)
+        }
+        try {
+            val result = server.status()
+            show { it.copy(status = result, problem = null) }
+        } catch (e: ServerProblem) {
+            show { it.copy(problem = e) }
+        }
+    }
+
+    fun pick(model: String?) = current.update { it.copy(model = model) }
+
+    fun launch(project: String) = act(project, "starting\u2026") { server -> start(server, project) }
+
+    fun create(name: String) = act(name, "creating\u2026") { server ->
+        show(server, server.create(name))
+        start(server, name)
+    }
+
+    fun stop(project: String, kind: StopRequest.Kind) = act(project, "closing\u2026") { server ->
+        val result = server.stop(project, kind)
+        show(server, result)
+        say(if (result.changed) "\u2715 closed $project" else "$project was already closed")
+    }
+
+    fun change(settings: SettingsRequest) = act(SETTINGS, "saving\u2026") { server ->
+        server.change(settings)
+        shown = asked
+        refresh()
+    }
+
+    private suspend fun start(server: Server, project: String) {
+        val model = current.value.model
+        val result = server.launch(project, model)
+        show(server, result)
+        if (result.changed) {
+            app.choices.update { it.launched(project) }
+            val label = current.value.status?.models?.firstOrNull { it.id == model }?.label
+            say("\u2713 launched $project" + label?.let { " on $it" }.orEmpty())
+        } else {
+            say("$project is already live" + if (model == null) "" else ", so its model stays as it is")
+        }
+    }
+
+    /** One request per project at a time: a second tap while the first is out does nothing. */
+    private fun act(project: String, doing: String, request: suspend (Server) -> Unit) {
+        val server = app.server.value ?: return
+        if (project in current.value.busy) return
+        current.update { it.copy(busy = it.busy + (project to doing)) }
+        viewModelScope.launch {
+            try {
+                request(server)
+            } catch (e: ServerProblem) {
+                say("\u2717 $project: ${e.message}")
+            } finally {
+                current.update { it.copy(busy = it.busy - project) }
+            }
+        }
+    }
+
+    private fun show(server: Server, result: ProjectResult) {
+        if (server !== app.server.value) return
+        shown = asked  // a status that was asked for before this answer may not know of it
+        current.update { it.copy(status = it.status?.with(result.project)) }
+    }
+
+    private fun say(message: String) {
+        said.trySend(message)
+    }
+
+    companion object {
+        const val POLL_MS = 5000L
+        const val SETTINGS = "settings"
+    }
+}
