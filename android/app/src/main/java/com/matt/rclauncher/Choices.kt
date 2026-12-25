@@ -36,7 +36,7 @@ internal class ChoicesStore(context: Context) {
     private val prefs = context.getSharedPreferences("choices", Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true }
     private val current = MutableStateFlow(load())
-    val value: StateFlow<Choices> = current.asStateFlow()
+    val state: StateFlow<Choices> = current.asStateFlow()
 
     fun update(change: (Choices) -> Choices) {
         current.value = change(current.value)

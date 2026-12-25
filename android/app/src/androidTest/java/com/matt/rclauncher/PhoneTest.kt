@@ -132,6 +132,13 @@ class PhoneTest {
 
     private fun onServer(path: String): ByteArray = runBlocking { app.connect(pairing).download(path) { it.body.bytes() } }
 
+    private fun namesOnServer(): List<String> = runBlocking { app.connect(pairing).folder("") }.items.map { it.name }
+
+    private fun sent(file: Uri): Outcome = ends { TransferService.upload(context, listOf(file), "") }
+
+    private fun share(file: Uri) = Intent(Intent.ACTION_SEND).setClass(context, UploadActivity::class.java).setType("*/*")
+        .putExtra(Intent.EXTRA_STREAM, file).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
     private fun remove(path: String) = runBlocking { app.connect(pairing).delete(path) }
 
     /** What Downloads holds under [name], with what is not finished: the uri and whether it is. */
@@ -283,14 +290,13 @@ class PhoneTest {
         val bytes = ByteArray(3_000_000) { (it * 31).toByte() }
         val name = "from phone ${Build.VERSION.SDK_INT} é.bin"
         val uri = fileOnPhone(name, bytes)
-        val share = Intent(Intent.ACTION_SEND).setClass(context, UploadActivity::class.java).setType("*/*")
-            .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val share = share(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         share.clipData = ClipData.newRawUri("file", uri)
         val outcome = ends { context.startActivity(share) }
         assertNull(outcome.problem)
         val up = outcome.transfer as Transfer.Up
         assertEquals(name, up.name)
-        assertArrayEquals(bytes, runBlocking { app.server.value!!.download(up.name) { it.body.bytes() } })
+        assertArrayEquals(bytes, onServer(up.name))
         context.contentResolver.delete(uri, null, null)
 
         open()
@@ -313,17 +319,17 @@ class PhoneTest {
 
     @Test fun aFileThatCannotBeReadSaysSo() {
         app.pair(pairing)
-        val broken = ends { TransferService.upload(context, listOf(other("breaks", "broken.bin")), "") }.problem!!
+        val broken = sent(other("breaks", "broken.bin")).problem!!
         assertTrue(broken, "The phone's file failed" in broken)
         for ((how, sent) in listOf("short" to 50_000, "long" to 100_000)) {
-            val wrong = ends { TransferService.upload(context, listOf(other(how, "broken.bin")), "") }.problem!!
+            val wrong = sent(other(how, "broken.bin")).problem!!
             assertTrue(wrong, wrong.startsWith("The other app sent $sent bytes"))
         }
         val gone = fileOnPhone("gone.txt", byteArrayOf(1))
         context.contentResolver.delete(gone, null, null)
         // newer Androids look before they start the service
         if (TransferService.upload(context, listOf(gone), "")) runBlocking { idle() }
-        val there = runBlocking { app.connect(pairing).folder("") }.items.map { it.name }
+        val there = namesOnServer()
         assertFalse("$there", "broken.bin" in there || "gone.txt" in there)
     }
 
@@ -340,7 +346,7 @@ class PhoneTest {
         Wire(base.toHttpUrl()).use { wire ->
             app.pair(Pairing(wire.address, token))
             wire.breaksAfter(1_000_000, 700_000, 900_000)
-            assertNull(ends { TransferService.upload(context, listOf(uri), "") }.problem)
+            assertNull(sent(uri).problem)
             assertArrayEquals(bytes, onServer(name))
             context.contentResolver.delete(uri, null, null)
 
@@ -375,7 +381,7 @@ class PhoneTest {
             assertEquals("The file changed while it was being sent", outcome.problem)
         }
         context.contentResolver.delete(uri, null, null)
-        assertFalse(name in runBlocking { app.connect(pairing).folder("") }.items.map { it.name })
+        assertFalse(name in namesOnServer())
     }
 
     /** Any app can start the share target, and name a file that only this app may read. */
@@ -383,11 +389,9 @@ class PhoneTest {
         app.pair(pairing)
         runBlocking { idle() }
         val own = File(context.filesDir, "private.txt").apply { writeText("private") }
-        val share = Intent(Intent.ACTION_SEND).setClass(context, UploadActivity::class.java).setType("*/*")
-            .putExtra(Intent.EXTRA_STREAM, Uri.fromFile(own)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        ActivityScenario.launch<UploadActivity>(share).close()
+        ActivityScenario.launch<UploadActivity>(share(Uri.fromFile(own))).close()
         runBlocking { delay(1_000); idle() }
-        assertFalse("private.txt" in runBlocking { app.connect(pairing).folder("") }.items.map { it.name })
+        assertFalse("private.txt" in namesOnServer())
     }
 
     @Test fun cancelEndsAFileWhoseAppNeverSendsIt() {
@@ -401,7 +405,7 @@ class PhoneTest {
             tap(hasText("cancel"))
         }
         assertEquals(CANCELLED, outcome.problem)
-        assertNull(ends { TransferService.upload(context, listOf(other("stream", "after.bin")), "") }.problem)
+        assertNull(sent(other("stream", "after.bin")).problem)
         remove("after.bin")
     }
 
@@ -414,7 +418,7 @@ class PhoneTest {
         }
         runBlocking { idle() }
         assertEquals(2, Transfers.batch.value.failed.size)
-        assertFalse("second.bin" in runBlocking { app.connect(pairing).folder("") }.items.map { it.name })
+        assertFalse("second.bin" in namesOnServer())
     }
 
     @Test fun pickedFilesGoToTheFolderThatWasOpenBeforeAndroidEndedTheApp() {

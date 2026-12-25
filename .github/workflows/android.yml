@@ -74,7 +74,7 @@ jobs:
         working-directory: android
         env:
           # No auth token: the repo is public and artifacts are world-downloadable, so CI
-          # builds are untokened by design — the app asks once and keeps it in prefs.
+          # builds are untokened by design — the app asks for one when it is paired.
           # RC_HOST comes from a repo *variable* (not tracked) so the source keeps a
           # generic default while your builds bake the real host.
           RC_HOST: ${{ vars.RC_HOST }}

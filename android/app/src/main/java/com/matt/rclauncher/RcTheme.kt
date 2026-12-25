@@ -32,12 +32,12 @@ private val LIGHT = lightColorScheme(
     errorContainer = Color(0xFFDC2626), onErrorContainer = Color.White, error = Color(0xFFDC2626),
 )
 
-/** What a session's dot says, in either theme. */
-internal object Dots {
-    val launcher = Color(0xFF22C55E)
-    val waiting = Color(0xFFF59E0B)
-    val desk = Color(0xFF2563EB)
-    val external = Color(0xFFA78BFA)
+/** The same in either theme. */
+internal object Accents {
+    val green = Color(0xFF22C55E)
+    val amber = Color(0xFFF59E0B)
+    val blue = Color(0xFF2563EB)
+    val violet = Color(0xFFA78BFA)
 }
 
 @Composable

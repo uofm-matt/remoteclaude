@@ -32,7 +32,7 @@ import kotlin.math.roundToInt
 
 @Composable
 internal fun SettingsDialog(app: RcApp, state: LauncherState, onChange: (SettingsRequest) -> Unit, onClose: () -> Unit) {
-    val choices by app.choices.value.collectAsStateWithLifecycle()
+    val choices by app.choices.state.collectAsStateWithLifecycle()
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text("Settings") },
