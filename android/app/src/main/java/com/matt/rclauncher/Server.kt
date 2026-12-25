@@ -11,7 +11,6 @@ import com.matt.rclauncher.api.models.Status
 import com.matt.rclauncher.api.models.StopRequest
 import com.matt.rclauncher.api.models.Upload
 import java.io.IOException
-import java.time.DateTimeException
 import java.time.OffsetDateTime
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLSocketFactory
@@ -163,7 +162,6 @@ internal class Server(private val pairing: Pairing, client: OkHttpClient) {
         val JSON = Json {
             serializersModule = SerializersModule { contextual(OffsetDateTime::class, OffsetDateTimeAdapter) }
             ignoreUnknownKeys = true  // a newer server may say more
-            explicitNulls = false  // the server refuses a null where a member may only be left out
         }
 
         inline fun <reified T> json(value: T) = JSON.encodeToString(value).toRequestBody("application/json".toMediaType())
@@ -171,12 +169,7 @@ internal class Server(private val pairing: Pairing, client: OkHttpClient) {
         inline fun <reified T> decoded(answer: Response): T = try {
             JSON.decodeFromString<T>(answer.body.string())
         } catch (e: SerializationException) {
-            throw senseless(answer, e)
-        } catch (e: DateTimeException) {
-            throw senseless(answer, e)
+            throw ServerProblem(answer.code, "The server's answer makes no sense to this version of the app", e)
         }
-
-        fun senseless(answer: Response, e: RuntimeException) =
-            ServerProblem(answer.code, "The server's answer makes no sense to this version of the app", e)
     }
 }

@@ -3,6 +3,7 @@ package com.matt.rclauncher
 import com.matt.rclauncher.api.models.SessionKind
 import com.matt.rclauncher.api.models.SessionState
 import com.matt.rclauncher.api.models.SettingsRequest
+import com.matt.rclauncher.api.models.StopRequest
 import java.util.concurrent.TimeUnit
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CancellationException
@@ -78,6 +79,16 @@ class ServerAnswersTest {
         assertEquals(SessionKind.unknown_default_open_api, session.kind)
         assertEquals(SessionState.unknown_default_open_api, session.state)
         assertEquals("""{"project":"a"}""", fake.takeRequest().body?.utf8())
+    }
+
+    @Test fun requestsSayWhatWasAskedAndNoNulls() = runBlocking {
+        val done = answer(200, """{"changed":true,"project":{"id":"a","sessions":[]}}""").build()
+        fake.enqueue(done)
+        server.stop("a", StopRequest.Kind.desk)
+        assertEquals("""{"project":"a","kind":"desk"}""", fake.takeRequest().body?.utf8())
+        fake.enqueue(MockResponse.Builder().code(204).build())
+        server.change(SettingsRequest(fork = false))
+        assertEquals("""{"fork":false}""", fake.takeRequest().body?.utf8())
     }
 
     @Test fun aLostConnectionHasNoStatus() {
