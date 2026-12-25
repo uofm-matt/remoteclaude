@@ -1,20 +1,31 @@
 # Remote Control — Android app
 
-A thin native frame around the launcher's web UI. It loads `rc_launcher.py`'s own
-page in a full-screen `WebView`, so you get a home-screen icon and a chrome-less
-window (no browser URL bar) while the whole UI — project list, filter,
-launch/stop/create, live status, `/files` — stays the launcher's live page. Nothing
-to keep in sync: change the page, the app shows it on next load.
+A native app for the Go server's v1 API (`api/v1.yaml`), over HTTPS only. It lists the
+projects, starts and closes sessions, creates projects, and moves files to and from
+`~/rc-share` in the background. Until 2026-12-25 it was a web view around the launcher's page.
 
-## Why a wrapper and not a PWA
+It needs the Go server with a certificate (`./install.sh --https`, see `RUNBOOK.md`). It does
+not talk to the Python launcher, whose web page stays as it is for browsers.
 
-The launcher is plain HTTP on the LAN/tailnet by design. Android blocks the parts of
-a PWA that would matter (service workers, offline, true install) unless the origin is
-a *secure context* — HTTPS or `localhost`, and a LAN IP over `http://` is neither.
-The only way to a real installable PWA is putting HTTPS in front (e.g. `tailscale
-serve`), which would mean running Tailscale on the Mac — the invariant this project
-keeps. So a WebView, which declares its own cleartext trust, is the clean path to an
-app frame here.
+The web page can do two things the app cannot, because v1 leaves them out on purpose: add a
+project root, and close a session that was started some other way (`external`).
+
+## What is where
+
+- `Server.kt`: the ten requests. `Pairing.kt`, `PairingStore.kt`: the address and the device
+  token, which is encrypted with a key that never leaves the phone's Keystore.
+- `PhoneTls.kt`: TLS by the Conscrypt in the app, because the one in today's phones does not
+  offer the post-quantum key exchange X25519MLKEM768. Android's own trust rules still decide
+  which certificate is good.
+- `LauncherScreen.kt`, `FilesScreen.kt` and `PairScreen.kt` draw; the `...ViewModel.kt` files
+  ask the server; the `...Model.kt` files hold the rules that have no Android in them.
+- `TransferService.kt`, `FileMover.kt`, `Transfers.kt`: uploads and downloads. One queue in a
+  foreground service, so leaving the app or locking the phone does not stop them. An upload
+  goes on after a lost connection from what the server holds; a download starts again.
+  An upload gives up after eight tries in a row that bring nothing, about two minutes, and a
+  download after eight tries.
+- `UploadActivity.kt`: the share target. **Share → Remote Control** in any app sends files to
+  the top of `~/rc-share`.
 
 ## Sideload from CI (no Android toolchain)
 
@@ -43,26 +54,9 @@ Set the signing secrets up once:
 On first launch the app offers to add itself to the home screen — tap **Add**. After
 that, in-place updates keep it there.
 
-## Sharing files to the rc (no web view)
-
-Besides the **+ upload** button on the `/files` page, the app is a **share target**: in
-any app (Photos, Files, a browser) tap **Share → Remote Control** and the file(s) upload
-straight to `~/rc-share` via the launcher's PUT endpoint — no web page involved, authed
-with the token you pasted on first run (CI APKs carry no baked secret; see First run). `UploadActivity` shows a progress dialog (per-file bar + byte
-count), streams each file straight from its content URI, then finishes. Handles multiple
-files at once. This is the reliable upload path — it doesn't touch the WebView, so it
-isn't affected by the reload-on-resume.
-
-Uploads are **resumable**: the app `HEAD`s the target for `X-Rc-Have`, seeks the file to
-that offset, and `PUT`s the rest with `X-Rc-Offset`/`X-Rc-Total`. A dropped connection
-(common on Starlink/Tailscale) resumes from the last received byte instead of restarting,
-continuing as long as it makes progress and giving up only after ~6 consecutive stalls that
-don't advance the offset. Files whose size the content provider doesn't report fall back to
-a single buffered PUT.
-
 ## Build
 
-Needs the Android SDK 37, JDK 17, and Gradle 9.9.4 (AGP 9.5). Easiest path is Android
+Needs the Android SDK 37.1, JDK 17, and Gradle 9.9.4 (AGP 9.5). Easiest path is Android
 Studio.
 
 - **Android Studio:** File → Open → this `android/` folder, let it sync (it provides
@@ -81,21 +75,24 @@ Studio.
   Linux, which is where CI builds, and read the diff. The empty Gradle home matters: a filled
   one leaves out files that a clean machine still has to fetch.
   ```sh
-  gradle -g "$(mktemp -d)" --write-verification-metadata sha256 testDebugUnitTest assembleDebug assembleRelease
+  gradle -g "$(mktemp -d)" --write-verification-metadata sha256 testDebugUnitTest assembleDebug assembleRelease assembleDebugAndroidTest
   ```
   On a Mac or Windows the build also needs that system's own `aapt2`, which the list does not
   have. Run the same command there first, and do not commit the result.
 
-### The API client
+### Tests
 
+- `./android/contract-test.sh`: the JVM tests, with `Server.kt` talking to a real Go server in
+  the contract suite's sealed world. `ServerAnswersTest` covers answers that server never gives.
+- `./android/device-test.sh`: the whole app on an emulator against such a server, screens
+  included. It replaces and then removes the app on the connected device, so never run it with
+  your own phone plugged in.
+
+CI runs both, the second on Android 10 and 16, also when only `api/v1.yaml` or `go/` changes.
 Each build generates the Kotlin types from `api/v1.yaml` (`generateTypes` in
-`app/build.gradle.kts`), so nothing generated is checked in. `Server.kt` holds the ten requests,
-streams files, ends a request when its coroutine is cancelled, and turns every failure into one
-kind of error. `./android/contract-test.sh` runs it against a real Go server in the contract
-suite's sealed world, and so does CI, also when only `api/v1.yaml` or `go/` changes.
-`ServerAnswersTest` covers answers that server never gives. The app does not use the client yet.
+`app/build.gradle.kts`), so nothing generated is checked in.
 
-`minSdk` is 29 (Android 10), which keeps `/files` downloads permission-free.
+`minSdk` is 29 (Android 10), which lets downloads be saved without asking for a permission.
 
 ## Install
 
@@ -107,37 +104,31 @@ No Play Store. Sideload the APK:
 
 CI APKs are signed with the stable keystore (the `KEYSTORE_*` Actions secrets). To update
 in place you must keep signing with the **same** keystore — a differently-signed APK won't
-install over the old one (uninstall first, which loses the saved URL/cookie).
+install over the old one (uninstall first, which loses the pairing).
 
 ## First run
 
-CI APKs are **untokened by design**: this repo is public and workflow artifacts are
-downloadable by any logged-in GitHub user, so no secret is ever baked in — a CI guard
-step fails the build if a token field or secret wiring ever reappears. On first launch
-the app asks once: paste the token (`cat ~/.config/rc-launcher/token` on the Mac), or the
-full launcher URL if your host differs from the baked `RC_HOST` default (set the
-`RC_HOST` repo *variable* to bake yours: `gh variable set RC_HOST --body "http://<mac-lan-ip>:8787"`).
-Stable signing means updates install in place and the pasted token survives — it really
-is once per device.
+1. On the computer: `~/.local/bin/rcgo token new phone`. It prints the token once.
+2. In the app: check the address (`https://<mac-lan-ip>:8788`) and paste the token.
 
-**Long-press** anywhere to re-enter it (e.g. after rotating the token; the "Can't reach
-Remote Control" screen you'll see right after a rotation is expected — its third bullet
-points at exactly this).
+An app that was a web view offers the address it used before, and forgets the launcher's token
+at its first start. `rcgo token list` shows the devices and `rcgo token revoke` ends one; the
+app then says so, and **settings → Pair again** takes a new token.
 
-Reach it the same way the web page does: same LAN, or a Tailscale subnet route to the
-Mac's LAN IP. The Mac still runs no Tailscale.
+CI APKs hold no token: this repo is public and any logged-in GitHub user can download workflow
+artifacts. A CI step fails the build if a token field or secret ever comes back.
+
+Reach the Mac the same way the web page does: same LAN, or a Tailscale subnet route to its LAN
+address. The Mac still runs no Tailscale.
 
 ## Notes
 
-- Cleartext HTTP is allowed via `res/xml/network_security_config.xml`. The app only
-  talks to the URL you configure. If you ever reach the Mac by a different
-  IP/hostname, no change needed — cleartext is permitted for all hosts (LAN/tailnet
-  only in practice).
-- HTTPS with a private CA: `gh variable set RC_CA_PEM < ~/.config/rc-launcher/tls/ca.pem`
-  (made by `rcgo cert`, see `api/README.md`). Builds then trust that CA and no other for
-  HTTPS. `ca.pem` is public; never set the variable from `ca.key` or `server.pem`. The
-  variable alone moves nothing: the app uses HTTPS once its URL is an `https://` one.
-- Tapping a file in `/files` downloads it (non-renderable files) or previews it
-  (PDF/image), via `DownloadManager` with the auth cookie attached.
-- Libraries: OkHttp and kotlinx-serialization, for the API client. The launcher
-  itself stays stdlib-only.
+- Two repo *variables* shape the build. `RC_HOST` is the address the pairing screen offers:
+  `gh variable set RC_HOST --body "https://<mac-lan-ip>:8788"`. `RC_CA_PEM` is the private CA:
+  `gh variable set RC_CA_PEM < ~/.config/rc-launcher/tls/ca.pem` (made by `rcgo cert`, see
+  `api/README.md`). A build then trusts that CA and no other. `ca.pem` is public; never set the
+  variable from `ca.key` or `server.pem`.
+- The app targets SDK 34 on purpose. 35 limits background transfers to 6 hours a day, and 37
+  asks before the app may reach the local network.
+- Libraries: Jetpack Compose, OkHttp, kotlinx-serialization and Conscrypt. The launcher itself
+  stays stdlib-only.

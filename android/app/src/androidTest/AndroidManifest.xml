@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <provider
+            android:name="com.matt.rclauncher.OtherApp"
+            android:authorities="com.matt.rclauncher.other"
+            android:exported="true" />
+    </application>
+</manifest>

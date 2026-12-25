@@ -161,8 +161,7 @@ before the app.
 2. v1 goes in its own module with its own token check, on the HTTPS port. Today's routes are not
    touched. Both sides call the same session and share functions, so the share's boundary stays
    in one place.
-3. The app gets its client first (done 2026-12-25), then the launcher screen, which is the
-   smallest use of it, then files, uploads and downloads. The WebView goes last.
+3. Done 2026-12-25: the app is native and uses v1 for everything, and its web view is gone.
 4. Each old route goes once its known clients have moved and no request for it has come in 30
    days. The log records only changes and failures, so first add a per-route count. A script
    that only reads `/status` leaves no trace today.
