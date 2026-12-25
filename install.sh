@@ -4,45 +4,73 @@
 # settings beyond installing tmux — host-specific steps are printed at the end.
 set -euo pipefail
 
+unset CDPATH  # with it cd can end up elsewhere, and prints
 REPO="$(cd "$(dirname "$0")" && pwd)"
-OS="$(uname -s)"
+. "$REPO/rc_service.sh"  # OS and installed()
 TOKEN_FILE="$HOME/.config/rc-launcher/token"
 
-# What the installed service already has: a re-run keeps those values unless the caller sets
-# the variable, so `./install.sh` after `RC_RESUME=fork ./install.sh` does not reset it.
-# The watchdog's plist/unit carries RC_NOTIFY_URL; every other value lives in the launcher's.
-installed() {  # installed KEY [healthcheck]  -> the value, or nothing
-  local svc=rc-launcher f
-  [ "${2:-}" = healthcheck ] && svc=rc-healthcheck
-  case "$OS" in
-    Darwin) f="$HOME/Library/LaunchAgents/com.matt.${svc}.plist"  # PlistBuddy prints a notice, not nothing, for a missing file
-            [ -f "$f" ] && /usr/libexec/PlistBuddy -c "Print :EnvironmentVariables:$1" "$f" 2>/dev/null || true ;;
-    Linux)  sed -n "s/^Environment=$1=//p" "$HOME/.config/systemd/user/${svc}.service" 2>/dev/null | head -n 1 ;;
-  esac
+usage() {
+  echo "usage: ./install.sh            install or update the launcher; settings are RC_* variables, see RUNBOOK.md"
+  echo "       ./install.sh --reload   restart it, to pick up edited rc_*.py"
+  echo "       ./install.sh --https    build the Go server and run it beside the launcher (macOS)"
 }
+[ $# -le 1 ] || { usage >&2; exit 2; }
+case "${1:-}" in
+  ""|--reload|--https) ;;
+  -h|--help) usage; exit 0 ;;
+  *) usage >&2; exit 2 ;;
+esac
+
+# A re-run keeps what the installed service has unless the caller sets the variable, so
+# `./install.sh` after `RC_RESUME=fork ./install.sh` does not reset it.
 # keep VAR KEY SERVICE DEFAULT: the caller's value when VAR is set (even empty, which clears
 # it), else the installed one, else the default
 keep() {
   if [ -n "${!1+x}" ]; then printf '%s' "${!1}"; return; fi
-  local v; v="$(installed "$2" "${3:-}")"; printf '%s' "${v:-$4}"
+  local v; v="$(installed "$2" "${3:-}" || true)"; printf '%s' "${v:-$4}"
 }
 
 PORT="$(keep RC_LAUNCHER_PORT RC_LAUNCHER_PORT "" 8787)"
 PROJECTS_PARENT="$(keep RC_PROJECTS_PARENT RC_PROJECTS_PARENT "" "$HOME/projects")"
+if [ -n "${RC_REMOTE:-}" ] && [ -n "${RC_SHARE_DIR+x}" ]; then
+  unset RC_SHARE_DIR  # the launcher gives it to every session, so here it is nobody's choice
+  echo "==> RC_SHARE_DIR of this session is ignored; to change the share, run this outside a session"
+fi
 SHARE_DIR="$(keep RC_SHARE_DIR RC_SHARE_DIR "" "$HOME/rc-share")"
 RESUME="$(keep RC_RESUME RC_RESUME "" continue)"      # continue | fork | off
-TAKEOVER="$(keep RC_TAKEOVER RC_TAKEOVER "" 1)"       # 1 = close the project's desktop session first
 SPAWN="$(keep RC_SPAWN RC_SPAWN "" same-dir)"         # same-dir | worktree | session
 # not GROUPS: that is a read-only bash array of the user's group ids
 PROJECT_GROUPS="$(keep RC_PROJECT_GROUPS RC_PROJECT_GROUPS "" "")"  # category dirs to descend one level into
 ROOTS="$(keep RC_PROJECT_ROOTS RC_PROJECT_ROOTS "" "")"             # additional project roots, comma/colon-separated
 SNAPSHOT="$(keep RC_SNAPSHOT RC_SNAPSHOT "" "")"                    # 1 = git-checkpoint the tree before each remote turn
-# installs before 2026-12-16 wrote bash's GROUPS (a numeric gid) here; it never meant anything
-[ -n "${RC_PROJECT_GROUPS+x}" ] || case "$PROJECT_GROUPS" in *[!0-9]*) ;; *) PROJECT_GROUPS="" ;; esac
+# installs before 2026-12-16 wrote bash's GROUPS (one of the user's gids) here; it never meant anything
+[ -n "${RC_PROJECT_GROUPS+x}" ] || case " $(id -G) " in *" $PROJECT_GROUPS "*) PROJECT_GROUPS="" ;; esac
 CLAUDE_BIN="$(keep RC_CLAUDE_BIN RC_CLAUDE_BIN "" "$HOME/.local/bin/claude")"
 TMUX_BIN="$(keep RC_TMUX_BIN RC_TMUX_BIN "" "$(command -v tmux || true)")"
+if [ -n "$TMUX_BIN" ] && [ ! -x "$TMUX_BIN" ]; then
+  echo "==> no tmux at $TMUX_BIN any more, looking on PATH"
+  TMUX_BIN="$(command -v tmux || true)"
+fi
 PY="$(command -v python3 || true)"
 NOTIFY_URL="$(keep RC_NOTIFY_URL RC_NOTIFY_URL healthcheck "")"
+# RC_MODEL has no default here: without it the launcher uses its own pin, and an empty one is
+# a choice too (no --model at all)
+MODEL_SET=1
+if [ -n "${RC_MODEL+x}" ]; then MODEL="$RC_MODEL"; else MODEL="$(installed RC_MODEL)" || MODEL_SET=""; fi
+
+load_agent() {  # load_agent LABEL PLIST
+  local domain try
+  domain="gui/$(id -u)"
+  launchctl enable "$domain/$1"  # first: launchd loads no label that is disabled
+  launchctl bootout "$domain/$1" 2>/dev/null || true
+  # bootout can return before the old process is gone, and bootstrap fails until it is
+  for try in 1 2 3 4 5; do
+    launchctl bootstrap "$domain" "$2" && return
+    [ "$try" = 5 ] || sleep 1
+  done
+  echo "!! launchd did not load $1, so it is down; run this again"
+  return 1
+}
 
 # --reload: pick up edited rc_*.py by restarting ONLY the launcher service — no bootout/
 # bootstrap, no plist/unit rewrite. Confirm the new code is live via the unauthenticated
@@ -89,14 +117,7 @@ service |= {
 service["EnvironmentVariables"] |= {"RC_LAUNCHER_PORT": "8789", "RC_TLS_PORT": "8788"}
 (agents / "com.matt.rc-https.plist").write_bytes(plistlib.dumps(service))
 EOF
-  launchctl enable "gui/$(id -u)/com.matt.rc-https"  # first: launchd loads no label that is disabled
-  launchctl bootout "gui/$(id -u)/com.matt.rc-https" 2>/dev/null || true
-  # bootout can return before the old process is gone, and bootstrap fails until it is
-  for try in 1 2 3 4 5; do
-    launchctl bootstrap "gui/$(id -u)" "$AGENTS/com.matt.rc-https.plist" && break
-    [ "$try" = 5 ] && { echo "!! launchd did not load it, so HTTPS is down; run this again"; exit 1; }
-    sleep 1
-  done
+  load_agent com.matt.rc-https "$AGENTS/com.matt.rc-https.plist" || exit 1
   echo "==> loaded; curl --cacert $TLS/ca.pem https://127.0.0.1:8788/version to confirm it answers"
   exit 0
 fi
@@ -105,6 +126,17 @@ echo "==> rc-launcher install (repo: $REPO, os: $OS)"
 
 # 1. python3 + tmux (tmux holds each session so it survives the request returning)
 [ -x "$PY" ] || { echo "!! python3 not found on PATH"; exit 1; }
+"$PY" -c 'import sys; sys.exit(sys.version_info < (3, 12))' || { echo "!! the launcher needs Python 3.12 or newer, and $PY is $("$PY" -V 2>&1)"; exit 1; }
+case "$NOTIFY_URL" in ""|http://?*|https://?*) ;; *) echo "!! RC_NOTIFY_URL is $NOTIFY_URL and has to start with http:// or https:// (RC_NOTIFY_URL= ./install.sh turns the push off)"; exit 1 ;; esac
+case "$PORT" in ""|*[!0-9]*|??????*) PORT_OK="" ;; *) [ "$PORT" -ge 1 ] && [ "$PORT" -le 65535 ] && PORT_OK=1 || PORT_OK="" ;; esac
+[ -n "$PORT_OK" ] || { echo "!! RC_LAUNCHER_PORT has to be a number from 1 to 65535"; exit 1; }
+PORT=$((10#$PORT))  # 08789 is 8789 too
+case "$PROJECTS_PARENT$SHARE_DIR$RESUME$SPAWN$PROJECT_GROUPS$ROOTS$SNAPSHOT$CLAUDE_BIN$TMUX_BIN$NOTIFY_URL$MODEL" in
+  *$'\n'*) echo "!! every RC_* setting has to be one line"; exit 1 ;;  # the rest would be lines of the unit file
+esac
+if [ -f "$HOME/Library/LaunchAgents/com.matt.rc-https.plist" ]; then
+  case "$PORT" in 8788|8789) echo "!! RC_LAUNCHER_PORT is a port of the HTTPS service (8788, 8789)"; exit 1 ;; esac
+fi
 if [ -z "$TMUX_BIN" ]; then
   echo "==> installing tmux"
   case "$OS" in
@@ -125,9 +157,9 @@ fi
 #    secret-free and rotation is delete-file + re-run (or write-file + kickstart).
 mkdir -p "$(dirname "$TOKEN_FILE")"
 if [ ! -s "$TOKEN_FILE" ]; then
-  "$PY" -c "import secrets;print(secrets.token_urlsafe(24))" > "$TOKEN_FILE"
-  chmod 600 "$TOKEN_FILE"
+  (umask 077; "$PY" -c "import secrets;print(secrets.token_urlsafe(24))" > "$TOKEN_FILE")
 fi
+chmod 600 "$TOKEN_FILE"  # one written by hand may be readable by others
 
 # 3b. dedicated file-share drop dir — served at /files (browse, download, upload) and, if you enable
 #     SMB by hand, mountable as a Windows drive. A dir of its own, never ~/projects.
@@ -166,11 +198,11 @@ install_launchd() {
     <key>RC_LAUNCHER_PORT</key><string>$(x "$PORT")</string>
     <key>RC_SHARE_DIR</key><string>$(x "$SHARE_DIR")</string>
     <key>RC_RESUME</key><string>$(x "$RESUME")</string>
-    <key>RC_TAKEOVER</key><string>$(x "$TAKEOVER")</string>
     <key>RC_SPAWN</key><string>$(x "$SPAWN")</string>
     <key>RC_PROJECT_GROUPS</key><string>$(x "$PROJECT_GROUPS")</string>
     <key>RC_PROJECT_ROOTS</key><string>$(x "$ROOTS")</string>
     <key>RC_SNAPSHOT</key><string>$(x "$SNAPSHOT")</string>
+    ${MODEL_SET:+<key>RC_MODEL</key><string>$(x "$MODEL")</string>}
   </dict>
   <key>RunAtLoad</key><true/><key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>10</integer>
@@ -188,6 +220,7 @@ EOF
   </array>
   <key>EnvironmentVariables</key><dict>
     <key>HOME</key><string>$(x "$HOME")</string>
+    <key>PATH</key><string>$(x "$(dirname "$PY")"):/usr/bin:/bin</string>
     <key>RC_CLAUDE_BIN</key><string>$(x "$CLAUDE_BIN")</string>
     <key>RC_NOTIFY_URL</key><string>$(x "$NOTIFY_URL")</string>
     <key>RC_LAUNCHER_PORT</key><string>$(x "$PORT")</string>
@@ -201,12 +234,13 @@ EOF
   # a plist that does not parse would leave both agents unloaded after the bootout below
   plutil -lint "$PLIST.new" "$HC.new" >/dev/null || { rm -f "$PLIST.new" "$HC.new"; echo "!! generated plist is invalid; installed files and services untouched"; exit 1; }
   mv "$PLIST.new" "$PLIST"; mv "$HC.new" "$HC"
-  for x in "$L:$PLIST" "$H:$HC"; do
-    launchctl bootout "gui/$(id -u)/${x%%:*}" 2>/dev/null || true
-    launchctl bootstrap "gui/$(id -u)" "${x#*:}"
-    launchctl enable "gui/$(id -u)/${x%%:*}"
-  done
+  load_agent "$L" "$PLIST" || exit 1
+  load_agent "$H" "$HC" || exit 1
 }
+
+# systemd: one word of a unit file in quotes, with what it would expand escaped
+q() { printf '"%s"' "$(printf '%s' "$1" | sed -e 's/[\\"]/\\&/g' -e 's/%/%%/g')"; }
+exec_start() { q "$1" | sed 's/\$/$$/g'; }  # only there a $ names a variable
 
 install_systemd() {
   local U="$HOME/.config/systemd/user"
@@ -215,19 +249,19 @@ install_systemd() {
 [Unit]
 Description=Remote Control launcher
 [Service]
-ExecStart=${PY} ${REPO}/rc_launcher.py
-WorkingDirectory=${REPO}
-Environment=RC_PROJECTS_PARENT=${PROJECTS_PARENT}
-Environment=RC_CLAUDE_BIN=${CLAUDE_BIN}
-Environment=RC_TMUX_BIN=${TMUX_BIN}
-Environment=RC_LAUNCHER_PORT=${PORT}
-Environment=RC_SHARE_DIR=${SHARE_DIR}
-Environment=RC_RESUME=${RESUME}
-Environment=RC_TAKEOVER=${TAKEOVER}
-Environment=RC_SPAWN=${SPAWN}
-Environment=RC_PROJECT_GROUPS=${PROJECT_GROUPS}
-Environment=RC_PROJECT_ROOTS=${ROOTS}
-Environment=RC_SNAPSHOT=${SNAPSHOT}
+ExecStart=$(exec_start "$PY") $(exec_start "$REPO/rc_launcher.py")
+WorkingDirectory=${REPO//%/%%}
+Environment=$(q "RC_PROJECTS_PARENT=$PROJECTS_PARENT")
+Environment=$(q "RC_CLAUDE_BIN=$CLAUDE_BIN")
+Environment=$(q "RC_TMUX_BIN=$TMUX_BIN")
+Environment=$(q "RC_LAUNCHER_PORT=$PORT")
+Environment=$(q "RC_SHARE_DIR=$SHARE_DIR")
+Environment=$(q "RC_RESUME=$RESUME")
+Environment=$(q "RC_SPAWN=$SPAWN")
+Environment=$(q "RC_PROJECT_GROUPS=$PROJECT_GROUPS")
+Environment=$(q "RC_PROJECT_ROOTS=$ROOTS")
+Environment=$(q "RC_SNAPSHOT=$SNAPSHOT")
+${MODEL_SET:+Environment=$(q "RC_MODEL=$MODEL")}
 Restart=always
 RestartSec=10
 # a restart must not take the tmux server, and every live RC session, down with the launcher
@@ -240,11 +274,11 @@ EOF
 Description=RC launcher login-health watchdog
 [Service]
 Type=oneshot
-ExecStart=${PY} ${REPO}/rc_healthcheck.py
-Environment=RC_CLAUDE_BIN=${CLAUDE_BIN}
-Environment=RC_NOTIFY_URL=${NOTIFY_URL}
-Environment=RC_LAUNCHER_PORT=${PORT}
-Environment=RC_SHARE_DIR=${SHARE_DIR}
+ExecStart=$(exec_start "$PY") $(exec_start "$REPO/rc_healthcheck.py")
+Environment=$(q "RC_CLAUDE_BIN=$CLAUDE_BIN")
+Environment=$(q "RC_NOTIFY_URL=$NOTIFY_URL")
+Environment=$(q "RC_LAUNCHER_PORT=$PORT")
+Environment=$(q "RC_SHARE_DIR=$SHARE_DIR")
 EOF
   cat > "$U/rc-healthcheck.timer" <<EOF
 [Unit]
@@ -256,9 +290,10 @@ OnUnitActiveSec=30min
 WantedBy=timers.target
 EOF
   systemctl --user daemon-reload
-  systemctl --user enable --now rc-launcher.service
+  systemctl --user enable rc-launcher.service
+  systemctl --user restart rc-launcher.service  # not enable --now, which leaves a running one on the old settings
   systemctl --user enable --now rc-healthcheck.timer
-  command -v loginctl >/dev/null && loginctl enable-linger "$USER" 2>/dev/null || true
+  loginctl enable-linger "$(id -un)" 2>/dev/null && LINGERS=1 || LINGERS=""
 }
 
 case "$OS" in
@@ -270,7 +305,7 @@ esac
 # 6. phone URL + host-specific manual steps
 case "$OS" in
   Darwin) IP="$(ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null || echo '<host-ip>')" ;;
-  Linux)  IP="$(hostname -I 2>/dev/null | awk '{print $1}')"; [ -n "$IP" ] || IP="<host-ip>" ;;
+  Linux)  IP="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"; [ -n "$IP" ] || IP="<host-ip>" ;;
 esac
 echo
 echo "==> launcher loaded. Bookmark / Add-to-Home-Screen on your phone:"
@@ -288,11 +323,11 @@ if [ "$OS" = "Darwin" ]; then
   echo "      over SMB (guest off; tick your user 'On' in Options), then on Windows by IP:"
   echo "      net use Z: \\\\${IP}\\$(basename "$SHARE_DIR")"
 else
-  echo "    keep the host awake / auto-starting per your distro (lingering is already enabled)"
+  echo "    keep the host awake / auto-starting per your distro"
+  [ -n "$LINGERS" ] || echo "    sudo loginctl enable-linger $(id -un)   (or the launcher stops when you log out)"
 fi
 echo "    file share: sessions drop into ${SHARE_DIR}; browse at http://${IP}:${PORT}/files"
-echo "    resume: taps reopen the project's last thread and close its desktop session first"
-echo "      (RC_RESUME=${RESUME}, RC_TAKEOVER=${TAKEOVER}); disable with RC_RESUME=off / RC_TAKEOVER=0 ./install.sh"
+echo "    resume: a tap reopens the project's last thread (RC_RESUME=${RESUME}; RC_RESUME=off ./install.sh turns it off)"
 echo "    reach it: same LAN, or a VPN / tailnet subnet route to ${IP}"
 echo "    optional: RC_NOTIFY_URL=https://ntfy.sh/your-topic ./install.sh  (phone push on login lapse)"
 echo "    optional: RC_SNAPSHOT=1 ./install.sh  (git-checkpoint the tree before each remote turn)"

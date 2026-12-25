@@ -3,7 +3,9 @@ systemctl, loginctl and tmux replaced by recorders on PATH. Nothing here touches
 LaunchAgents, services, tmux server or settings.json."""
 
 import os
+import json
 import plistlib
+import shlex
 import shutil
 import stat
 import subprocess
@@ -18,6 +20,8 @@ LAUNCHER_PLIST = "Library/LaunchAgents/com.matt.rc-launcher.plist"
 HEALTH_PLIST = "Library/LaunchAgents/com.matt.rc-healthcheck.plist"
 HTTPS_PLIST = "Library/LaunchAgents/com.matt.rc-https.plist"
 UNIT = ".config/systemd/user/rc-launcher.service"
+HEALTH_UNIT = ".config/systemd/user/rc-healthcheck.service"
+ODD = """a b's "c" \\d $HOME %h #1"""  # what a shell, sed, XML or systemd would take apart
 
 
 @unittest.skipUnless(shutil.which("bash"), "bash not installed")
@@ -28,8 +32,14 @@ class InstallTest(unittest.TestCase):
         self.bin = self.home / "bin"
         self.bin.mkdir()
         self.calls = self.home / "calls.txt"
-        for name in ("launchctl", "systemctl", "loginctl", "tmux", "claude"):
+        for name in ("systemctl", "loginctl", "tmux", "claude"):
             self._stub(name, f'echo "{name} $*" >> "{self.calls}"\n')
+        # print is how uninstall.sh asks whether an agent is still loaded
+        self._stub(
+            "launchctl", f'echo "launchctl $*" >> "{self.calls}"\n[ "$1" != print ]\n'
+        )
+        self._stub("sleep", "")
+        self.linux = not DARWIN
         (self.home / ".local/bin").mkdir(parents=True)
         shutil.copy(self.bin / "claude", self.home / ".local/bin/claude")
         self.env = {
@@ -61,12 +71,32 @@ class InstallTest(unittest.TestCase):
         )
 
     def _launcher_env(self) -> dict[str, str]:
-        if DARWIN:
+        if not self.linux:
             with (self.home / LAUNCHER_PLIST).open("rb") as f:
                 return plistlib.load(f)["EnvironmentVariables"]
-        lines = (self.home / UNIT).read_text().splitlines()
-        pairs = (ln.removeprefix("Environment=").partition("=") for ln in lines)
-        return {k: v for k, _, v in pairs if k.startswith("RC_")}
+        return self._unit_env(UNIT)
+
+    def _unit_env(self, unit: str) -> dict[str, str]:
+        """The unit's Environment= lines as systemd reads them: quotes and backslashes as in
+        a shell, and %% for a percent sign."""
+        lines = (self.home / unit).read_text().splitlines()
+        values = [
+            shlex.split(ln.removeprefix("Environment="))
+            for ln in lines
+            if ln.startswith("Environment=")
+        ]
+        self.assertEqual({len(v) for v in values}, {1}, values)
+        return dict(self._percent(v).split("=", 1) for (v,) in values)
+
+    def _percent(self, value: str) -> str:
+        """A single % starts a specifier, which systemd expands or refuses."""
+        self.assertNotIn("%", value.replace("%%", ""))
+        return value.replace("%%", "%")
+
+    def _as_linux(self) -> None:
+        """What the scripts do on Linux, whatever this runs on."""
+        self._stub("uname", "echo Linux\n")
+        self.linux = True
 
     def test_project_groups_reach_the_service(self):
         # bash's own GROUPS array swallowed the assignment, so this came back as a gid
@@ -104,9 +134,207 @@ class InstallTest(unittest.TestCase):
         )
 
     def test_a_group_list_that_is_a_leftover_gid_is_dropped(self):
-        self._run("install.sh", RC_PROJECT_GROUPS="20")  # what the old script wrote
+        # what the old script wrote
+        self._run("install.sh", RC_PROJECT_GROUPS=str(os.getgid()))
         self._run("install.sh", RC_RESUME="continue")
         self.assertEqual(self._launcher_env()["RC_PROJECT_GROUPS"], "")
+
+    def test_a_group_folder_named_by_digits_stays(self):
+        self._run("install.sh", RC_PROJECT_GROUPS="2026")
+        self._run("install.sh")
+        self.assertEqual(self._launcher_env()["RC_PROJECT_GROUPS"], "2026")
+
+    def test_an_old_python_is_refused_before_anything_is_installed(self):
+        self._stub(
+            "python3", 'case "$1" in -V) echo Python 3.9.6 ;; *) exit 1 ;; esac\n'
+        )
+        done = self._run("install.sh")
+        self.assertEqual(done.returncode, 1)
+        self.assertRegex(done.stdout, r"needs Python 3\.12 .*Python 3\.9\.6")
+        self.assertFalse(self.calls.exists())
+        self.assertFalse((self.home / ".config").exists())
+        for minor, code in ((11, 1), (12, 0)):
+            self._stub(
+                "python3",
+                f"""case "$1 $2" in
+  "-c import sys;"*) exec "{sys.executable}" -c "import sys; sys.version_info = (3, {minor}); $2" ;;
+esac
+exec "{sys.executable}" "$@"
+""",
+            )
+            self.assertEqual(self._run("install.sh").returncode, code, minor)
+
+    def test_a_port_that_cannot_work_is_refused(self):
+        for port in ("878o", "0", "00", "65536", ""):
+            done = self._run("install.sh", RC_LAUNCHER_PORT=port)
+            self.assertEqual(done.returncode, 1, port)
+            self.assertIn("RC_LAUNCHER_PORT", done.stdout)
+        self.assertFalse(self.calls.exists())
+
+    @unittest.skipUnless(DARWIN, "launchd plists")
+    def test_a_port_of_the_https_service_is_refused(self):
+        self._https_ready()
+        self._run("install.sh", "--https")
+        self.calls.write_text("")
+        for port in ("8789", "08789"):
+            done = self._run("install.sh", RC_LAUNCHER_PORT=port)
+            self.assertEqual((done.returncode, self.calls.read_text()), (1, ""), port)
+
+    def test_a_port_is_written_as_the_number_it_is(self):
+        self._run("install.sh", RC_LAUNCHER_PORT="09001")
+        self.assertEqual(self._launcher_env()["RC_LAUNCHER_PORT"], "9001")
+
+    def test_a_value_of_two_lines_is_refused(self):
+        # the second would be a line of the unit file
+        self._as_linux()
+        for name in ("RC_PROJECT_GROUPS", "RC_NOTIFY_URL", "RC_MODEL"):
+            value = "https://a\nExecStartPre=/bin/false"
+            done = self._run("install.sh", **{name: value})
+            self.assertEqual(done.returncode, 1, name)
+            self.assertIn("one line", done.stdout)
+        self.assertFalse((self.home / UNIT).exists())
+
+    def test_the_share_of_the_session_it_runs_in_is_not_a_choice(self):
+        kept = str(self.home / "kept")
+        self._run("install.sh", RC_SHARE_DIR=kept)
+        done = self._run(
+            "install.sh", RC_REMOTE="rc-a", RC_SHARE_DIR=str(self.home / "older")
+        )
+        self.assertEqual(self._launcher_env()["RC_SHARE_DIR"], kept)
+        self.assertIn("RC_SHARE_DIR", done.stdout)
+
+    def test_it_runs_from_a_folder_that_cdpath_also_has(self):
+        other = self.home / "else"
+        (other / REPO.name).mkdir(parents=True)
+        done = subprocess.run(
+            ["bash", f"{REPO.name}/install.sh", "--help"],
+            cwd=REPO.parent,
+            env=self.env | {"CDPATH": str(other)},
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_an_argument_it_does_not_know_installs_nothing(self):
+        got = {
+            arg: self._run("install.sh", *arg.split()).returncode
+            for arg in ("--relaod", "--reload --htps", "-h")
+        }
+        self.assertEqual(got, {"--relaod": 2, "--reload --htps": 2, "-h": 0})
+        self.assertFalse(self.calls.exists())
+
+    def test_the_model_pin_reaches_the_service_and_stays(self):
+        self._run("install.sh")
+        self.assertNotIn("RC_MODEL", self._launcher_env())  # the launcher's own pin
+        self._run("install.sh", RC_MODEL="claude-opus-5-6")
+        self._run("install.sh")
+        self.assertEqual(self._launcher_env()["RC_MODEL"], "claude-opus-5-6")
+        self._run("install.sh", RC_MODEL="")  # a pin of nothing: no --model at all
+        self._run("install.sh")
+        self.assertEqual(self._launcher_env()["RC_MODEL"], "")
+
+    def test_a_token_written_by_hand_is_closed_to_others(self):
+        token = self.home / ".config/rc-launcher/token"
+        token.parent.mkdir(parents=True)
+        token.write_text("by-hand\n")
+        token.chmod(0o644)
+        self._run("install.sh")
+        self.assertEqual(token.read_text(), "by-hand\n")
+        self.assertEqual(stat.S_IMODE(token.stat().st_mode), 0o600)
+
+    def test_a_tmux_that_moved_is_looked_for_again(self):
+        old = self.home / "old-tmux"
+        shutil.copy(self.bin / "tmux", old)
+        self._run("install.sh", RC_TMUX_BIN=str(old))
+        old.unlink()
+        self.env.pop("RC_TMUX_BIN")
+        done = self._run("install.sh")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self._launcher_env()["RC_TMUX_BIN"], str(self.bin / "tmux"))
+
+    def test_an_address_the_watchdog_cannot_use_is_refused(self):
+        done = self._run("install.sh", RC_NOTIFY_URL="ntfy.sh/topic")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("RC_NOTIFY_URL", done.stdout)
+        self.assertFalse(self.calls.exists())
+
+    def test_systemd_gets_every_value_as_it_was_given(self):
+        self._as_linux()
+        given = {"RC_PROJECTS_PARENT": ODD, "RC_PROJECT_GROUPS": "work, hobby"}
+        url = "https://ntfy.test/t?title=RC%20down"
+        for extra in (given | {"RC_NOTIFY_URL": url}, {}):  # and a re-run keeps them
+            if not extra:
+                self.env.pop("RC_PROJECTS_PARENT")
+            done = self._run("install.sh", **extra)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            env = self._launcher_env()
+            self.assertEqual({k: env[k] for k in given}, given)
+            self.assertEqual(self._unit_env(HEALTH_UNIT)["RC_NOTIFY_URL"], url)
+
+    def test_systemd_starts_a_repo_in_a_folder_with_an_odd_name(self):
+        self._as_linux()
+        repo = self.home / ODD.replace("/", "")
+        repo.mkdir()
+        for name in ("install.sh", "rc_service.sh", "rc_state_hook.py", "rc_state.py"):
+            shutil.copy(REPO / name, repo)
+        done = self._run(str(repo / "install.sh"))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        unit = dict(
+            line.split("=", 1)
+            for line in (self.home / UNIT).read_text().splitlines()
+            if "=" in line
+        )
+        script = shlex.split(unit["ExecStart"])[1]
+        self.assertNotIn("$", script.replace("$$", ""))  # one $ names a variable there
+        script = self._percent(script.replace("$$", "$"))
+        self.assertEqual(script, str(repo / "rc_launcher.py"))
+        self.assertEqual(self._percent(unit["WorkingDirectory"]), str(repo))
+
+    def test_a_rerun_reads_a_unit_from_before_values_were_quoted(self):
+        self._as_linux()
+        unit = self.home / UNIT
+        unit.parent.mkdir(parents=True)
+        unit.write_text("[Service]\nEnvironment=RC_RESUME=fork\n")
+        self._run("install.sh")
+        self.assertEqual(self._launcher_env()["RC_RESUME"], "fork")
+
+    def test_a_rerun_on_linux_restarts_the_launcher(self):
+        self._as_linux()
+        self._run("install.sh")
+        self.calls.write_text("")
+        self._run("install.sh", RC_RESUME="fork")
+        self.assertIn(
+            "systemctl --user restart rc-launcher.service", self.calls.read_text()
+        )
+
+    def test_linux_says_when_the_launcher_will_not_outlive_the_login(self):
+        self._as_linux()
+        self.assertNotIn("enable-linger", self._run("install.sh").stdout)
+        self._stub("loginctl", "exit 1\n")
+        self._stub("hostname", "exit 1\n")  # as on a host whose hostname has no -I
+        done = self._run("install.sh")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("sudo loginctl enable-linger", done.stdout)
+        self.assertIn("http://<host-ip>:8787", done.stdout)
+
+    @unittest.skipUnless(DARWIN, "launchd plists")
+    def test_a_rerun_tries_again_while_the_old_launcher_is_still_leaving(self):
+        self._stub(
+            "launchctl",
+            f'echo launchctl "$@" >> "{self.calls}"\n'
+            f'[ "$1" != bootstrap ] || [ "$(grep -c bootstrap "{self.calls}")" != 1 ]\n',
+        )
+        done = self._run("install.sh")
+        self.assertEqual(done.returncode, 0, done.stdout)
+        loads = [c for c in self.calls.read_text().splitlines() if "bootstrap" in c]
+        self.assertEqual(
+            [Path(c).stem for c in loads],
+            ["com.matt.rc-launcher"] * 2 + ["com.matt.rc-healthcheck"],
+        )
+        self._stub("launchctl", '[ "$1" != bootstrap ]\n')
+        never = self._run("install.sh")
+        self.assertEqual(never.returncode, 1)
+        self.assertIn("did not load com.matt.rc-launcher", never.stdout)
 
     @unittest.skipUnless(DARWIN, "launchd plists")
     def test_a_failed_lint_leaves_the_installed_plists_as_they_were(self):
@@ -126,6 +354,10 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(
             health["EnvironmentVariables"]["RC_NOTIFY_URL"],
             "https://x.test/t?a=1&b=<2>",
+        )
+        self.assertIn(
+            str(Path(shutil.which("python3")).parent),  # claude may be a script too
+            health["EnvironmentVariables"]["PATH"].split(":"),
         )
         with (self.home / LAUNCHER_PLIST).open("rb") as f:
             out = plistlib.load(f)["StandardOutPath"]
@@ -231,8 +463,163 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertNotIn("rc_state_hook", settings.read_text())
 
-    @unittest.skipIf(DARWIN, "systemd unit")
+    def test_uninstall_closes_the_launchers_sessions_and_its_own_last(self):
+        # last, because ending the session this runs in ends the script. rc-gone ended
+        # after it was listed, and "rc-b c" is no name the launcher gives
+        self._stub(
+            "tmux",
+            f"""echo "tmux $*" >> "{self.calls}"
+case "$1 $*" in
+  list-sessions*) printf "rc-a\\nrc-gone\\nmine\\nrc-b c\\nrc-grp+d\\n" ;;
+  display-message*) echo rc-a ;;
+  *=rc-gone) exit 1 ;;
+esac
+""",
+        )
+        self._run("install.sh")
+        self.env.pop("RC_TMUX_BIN")  # found in the service, not on PATH
+        (self.bin / "tmux").rename(self.home / "tmux-elsewhere")
+        self._run("install.sh", RC_TMUX_BIN=str(self.home / "tmux-elsewhere"))
+        self.calls.write_text("")
+        done = self._run("uninstall.sh", TMUX="/x,1,0")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        calls = self.calls.read_text().splitlines()
+        self.assertEqual(
+            [c for c in calls if "kill" in c],
+            [f"tmux kill-session -t =rc-{name}" for name in ("gone", "grp+d", "a")],
+        )
+
+    def test_uninstall_asks_the_tmux_server_the_launcher_uses(self):
+        # TMUX names the server of the session this runs in, which can be another one, and
+        # TMUX_TMPDIR the folder of the servers a shell starts
+        self._stub(
+            "tmux",
+            f"""[ "$1" = display-message ] || echo "$1 [$TMUX$TMUX_TMPDIR]" >> "{self.calls}"
+[ "$1" != list-sessions ] || echo rc-a
+""",
+        )
+        self._run("install.sh")
+        self.calls.write_text("")
+        self._run("uninstall.sh", TMUX="/tmp/other,1,0", TMUX_TMPDIR="/tmp/other")
+        calls = self.calls.read_text().splitlines()
+        self.assertIn("kill-session []", calls)
+        self.assertEqual([c for c in calls if "other" in c], [])
+
+    def test_uninstall_says_when_there_is_no_tmux_to_ask(self):
+        self._run("install.sh")
+        (self.bin / "tmux").unlink()
+        tools = self.home / "tools"  # a PATH without the tmux of this computer
+        tools.mkdir()
+        for name in ("bash", "python3", "dirname", "id", "rm", "uname", "grep", "sed"):
+            (tools / name).symlink_to(shutil.which(name))
+        self.env.pop("RC_TMUX_BIN")
+        done = self._run("uninstall.sh", PATH=f"{self.bin}:{tools}")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("no tmux", done.stdout)
+
+    def test_uninstall_says_when_it_could_not_look_or_delete(self):
+        self._stub("tmux", "echo protocol version mismatch >&2; exit 1\n")
+        self._run("install.sh")
+        self._stub("rm", "exit 1\n")
+        done = self._run("uninstall.sh")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("protocol version mismatch", done.stdout)
+        self.assertIn("could not delete", done.stdout)
+
+    def test_uninstall_is_done_when_no_tmux_runs(self):
+        for said in (
+            "no server running on /tmp/tmux-501/default",
+            "error connecting to /tmp/tmux-501/default (No such file or directory)",
+        ):
+            self._stub("tmux", f"echo '{said}' >&2; exit 1\n")
+            self._run("install.sh")
+            done = self._run("uninstall.sh")
+            self.assertEqual(done.returncode, 0, done.stdout)
+
+    def test_uninstall_says_when_a_session_stays(self):
+        self._stub(
+            "tmux", '[ "$1" != list-sessions ] || echo rc-a; [ "$1" != kill-session ]\n'
+        )
+        self._run("install.sh")
+        done = self._run("uninstall.sh")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("tmux did not close rc-a", done.stdout)
+
+    def test_uninstall_goes_on_after_a_failure_and_says_what_is_left(self):
+        self._run("install.sh")
+        settings = self.home / ".claude/settings.json"
+        settings.write_text("{broken")
+        done = self._run("uninstall.sh")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("the state hook is still in", done.stdout)
+        self.assertNotIn("unloaded", done.stdout)
+        self.assertEqual(settings.read_text(), "{broken")
+        self.assertFalse((self.home / (LAUNCHER_PLIST if DARWIN else UNIT)).exists())
+
+    def test_uninstall_says_when_a_service_stays(self):
+        self._run("install.sh")
+        self._stub("launchctl", "exit 0\n")  # print finds it every time
+        self._stub("systemctl", "exit 1\n")
+        done = self._run("uninstall.sh")
+        self.assertEqual(done.returncode, 1)
+        self.assertRegex(done.stdout, r"!! (launchd still has|systemd did not stop)")
+
+    @unittest.skipUnless(DARWIN, "launchd plists")
+    def test_uninstall_waits_for_launchd_to_let_go(self):
+        self._run("install.sh")
+        self._stub(
+            "launchctl",
+            f'echo "$1" >> "{self.calls}"\n[ "$1" = print ] && [ "$(grep -c print "{self.calls}")" -lt 3 ]\n',
+        )
+        done = self._run("uninstall.sh")
+        self.assertEqual(done.returncode, 0, done.stdout)
+
+    def test_uninstall_says_when_systemd_does_not_reload(self):
+        self._as_linux()
+        self._run("install.sh")
+        self._stub("systemctl", '[ "$2" != daemon-reload ]\n')
+        done = self._run("uninstall.sh")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("did not reload", done.stdout)
+
+    def test_uninstall_looks_for_a_tmux_that_moved(self):
+        self._stub(
+            "tmux",
+            f'echo "tmux $*" >> "{self.calls}"; [ "$1" != list-sessions ] || echo rc-a\n',
+        )
+        self._run("install.sh")
+        self._run("uninstall.sh", RC_TMUX_BIN=str(self.home / "gone"))
+        self.assertIn("tmux kill-session -t =rc-a", self.calls.read_text())
+
+    def test_a_second_uninstall_stops_what_the_first_could_not(self):
+        self._as_linux()
+        self._run("install.sh")
+        self._stub("systemctl", "exit 1\n")
+        self.assertEqual(self._run("uninstall.sh").returncode, 1)
+        self._stub("systemctl", f'echo "systemctl $*" >> "{self.calls}"\n')
+        self.calls.write_text("")
+        self.assertEqual(self._run("uninstall.sh").returncode, 0)
+        calls = self.calls.read_text()
+        self.assertIn("disable --now rc-launcher.service", calls)
+        self.assertIn("disable --now rc-healthcheck.timer", calls)
+        self.assertEqual(list((self.home / UNIT).parent.glob("rc-*")), [])
+
+    def test_the_hook_goes_after_the_repo_has_moved(self):
+        self._run("install.sh")
+        settings = self.home / ".claude/settings.json"
+        settings.write_text(settings.read_text().replace(str(REPO), "/else where"))
+        quoted = "python3 '/else where/rc_state_hook.py'"
+        settings.write_text(
+            settings.read_text().replace("python3 /else where/rc_state_hook.py", quoted)
+        )
+        self._run("install.sh")
+        self.assertNotIn("/else where", settings.read_text())
+        settings.write_text(settings.read_text().replace(str(REPO), "/elsewhere"))
+        self._run("uninstall.sh")
+        self.assertEqual(json.loads(settings.read_text()), {"hooks": {}})
+
     def test_a_restart_leaves_the_tmux_server_alone(self):
+        self._as_linux()
         self._run("install.sh")
         self.assertIn("KillMode=process", (self.home / UNIT).read_text())
 
@@ -247,6 +634,13 @@ class GuardShimTest(unittest.TestCase):
         out = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
         status, _, args = out.stdout.strip().partition("|")
         return int(status), args
+
+    def test_a_cd_that_prints_does_not_hide_the_script(self):
+        # as with CDPATH, or a chpwd hook that lists the folder
+        noisy = 'cd() { builtin cd "$@" && echo a listing; }'
+        script = f'{noisy}; source "{REPO}/rc_guard.sh"; echo "$_RC_GUARD_DIR"'
+        out = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+        self.assertEqual(out.stdout.strip(), str(REPO))
 
     def test_only_the_fresh_code_means_fresh(self):
         self.assertEqual(self._shim(0), (0, ""))

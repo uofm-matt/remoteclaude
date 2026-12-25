@@ -12,7 +12,10 @@ local shell can tell when a remote turn is live on the shared working tree.
 
 import json
 import os
+import shlex
+import shutil
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -61,7 +64,8 @@ def main() -> None:
     )
 
 
-HOOK_COMMAND = '[ -n "$RC_REMOTE" ] && python3 {repo}/rc_state_hook.py; true'
+HOOK_COMMAND = '[ -n "$RC_REMOTE" ] && python3 {script}; true'
+SCRIPT = "rc_state_hook.py"
 
 
 SETTINGS = os.path.expanduser("~/.claude/settings.json")
@@ -75,9 +79,51 @@ EVENTS = (
 )
 
 
+def _is_ours(command: str) -> bool:
+    """The command hook_command gives, for wherever the repo was when it was added."""
+    before, after = HOOK_COMMAND.split("{script}")
+    script = command.removeprefix(before).removesuffix(after)
+    return command == before + script + after and (
+        script.rstrip("'").endswith(f"/{SCRIPT}")
+    )
+
+
+def _write(settings: dict) -> None:
+    """All of it or nothing: a full disk must not cost the user's other settings."""
+    file = Path(SETTINGS).resolve()  # a link into a dotfiles folder stays one
+    file.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=file.parent, prefix=".settings.json.rc")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(json.dumps(settings, indent=2) + "\n")
+        if file.exists():
+            shutil.copymode(file, tmp)
+        os.replace(tmp, file)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
+def _without_ours(entries: list[dict], keep: str = "") -> list[dict]:
+    """entries less our hooks, except the command keep. A user's own hook in the same entry
+    stays, and an entry goes only when nothing else was in it."""
+    kept = []
+    for e in entries:
+        hooks = e.get("hooks", [])
+        others = [
+            h for h in hooks if (c := h.get("command") or "") == keep or not _is_ours(c)
+        ]
+        if len(others) == len(hooks):
+            kept.append(e)
+        elif others:
+            kept.append(e | {"hooks": others})
+    return kept
+
+
 def install_hook(repo: str) -> str:
     """Register the state hook on every RC event in settings.json, idempotently — the merge
-    install.sh used to embed, now here so uninstall's removal matches it by construction."""
+    install.sh used to embed, now here so uninstall's removal matches it by construction.
+    One that names another folder is from before the repo moved, and is replaced."""
     cmd = hook_command(repo)
     p = Path(SETTINGS)
     text = p.read_text() if p.exists() else ""
@@ -87,68 +133,54 @@ def install_hook(repo: str) -> str:
     hooks = d.setdefault("hooks", {})
     added = False
     for ev in EVENTS:
-        entries = hooks.setdefault(ev, [])
+        entries = hooks[ev] = _without_ours(hooks.get(ev, []), keep=cmd)
         if not any(
             h.get("command") == cmd for e in entries for h in e.get("hooks", [])
         ):
             entries.append({"hooks": [{"type": "command", "command": cmd}]})
             added = True
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(json.dumps(d, indent=2) + "\n")
+    _write(d)
     return f"state hook {'registered' if added else 'already present'} in {p}"
 
 
-def remove_hook(repo: str) -> str:
-    """Remove the state hook from settings.json, leaving any other hooks intact."""
-    cmd = hook_command(repo)
+def remove_hook() -> str:
+    """Remove the state hook from settings.json, leaving any other hooks intact. Raises
+    ValueError when the file is not JSON, which is then left as it is."""
     p = Path(SETTINGS)
     if not p.exists():
         return f"no {p}"
     text = p.read_text()
     if not text.strip():
         return f"empty {p}; nothing to remove"
-    try:
-        d = json.loads(text)
-    except json.JSONDecodeError:
-        return f"could not parse {p}; left unchanged"
+    d = json.loads(text)
     hooks = d.get("hooks", {})
-    for (
-        ev
-    ) in EVENTS:  # only the events install_hook touches — the exact inverse, and an
-        entries = hooks.get(
-            ev
-        )  # unrelated event with a non-list value can't abort the removal
+    # only the events install_hook touches: an unrelated one may hold anything
+    for ev in EVENTS:
+        entries = hooks.get(ev)
         if not isinstance(entries, list):
             continue
-        kept = [
-            e
-            for e in entries
-            if not any(h.get("command") == cmd for h in e.get("hooks", []))
-        ]
-        if kept:
-            hooks[ev] = kept
-        else:
-            hooks.pop(ev, None)
-    p.write_text(json.dumps(d, indent=2) + "\n")
+        hooks[ev] = _without_ours(entries)
+        if not hooks[ev]:
+            del hooks[ev]
+    _write(d)
     return f"state hook removed from {p}"
 
 
 def hook_command(repo: str) -> str:
-    """The exact settings.json command install.sh registers and uninstall.sh removes —
-    one source, so the two scripts can never disagree on what to match."""
-    return HOOK_COMMAND.format(repo=repo)
+    """The exact settings.json command install.sh registers."""
+    return HOOK_COMMAND.format(script=shlex.quote(f"{repo}/{SCRIPT}"))
 
 
 def cli(argv: list[str]) -> None:
-    """--hook-command/--install-hook/--remove-hook <repo> manage the settings.json hook (what
-    install.sh/uninstall.sh call); anything else runs the hook itself (the event handler)."""
+    """--hook-command/--install-hook <repo> and --remove-hook manage the settings.json hook
+    (what install.sh/uninstall.sh call); anything else runs the hook itself."""
     match argv:
         case ["--hook-command", repo]:
             print(hook_command(repo))
         case ["--install-hook", repo]:
             print("  ", install_hook(repo))
-        case ["--remove-hook", repo]:
-            print("  ", remove_hook(repo))
+        case ["--remove-hook"]:
+            print("  ", remove_hook())
         case _:
             main()
 

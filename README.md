@@ -82,7 +82,7 @@ directory name under `~/projects`.
 
 | Route | What it does |
 |---|---|
-| `/launch?proj=P[&model=M]` | Start P's session. `{"status":"launched"}`, `{"status":"already","kind":"tmux\|extrc\|desk"}` (nothing started; a `note` says a requested `model` was not applied), or `{"status":"failed","reason":...}`. `M` is `sonnet`, `opus`, `haiku`, `fable` (each the CLI's own latest in that family) or the pinned `sonnet55`, `sonnet5`, `opus55`, `opus5`, `haiku45`, `fable51` or one of the full IDs those name; anything else fails with that list. Default is the `RC_MODEL` pin. |
+| `/launch?proj=P[&model=M]` | Start P's session. `{"status":"launched"}`, `{"status":"already","kind":"tmux\|extrc\|desk"}` (nothing started; a `note` says a requested `model` was not applied), or `{"status":"failed","reason":...}`. `M` is `sonnet`, `opus`, `haiku`, `fable` (each pinned here to one exact ID) or the pinned `sonnet55`, `sonnet5`, `opus55`, `opus5`, `haiku45`, `fable51` or one of the full IDs those name; anything else fails with that list. Default is the `RC_MODEL` pin. |
 | `/stop?proj=P[&desk=1]` | Close P's remote-control session, launcher tmux or external. `stopped`, `idle` (nothing matched), or `failed`. It never touches a desktop claude unless `desk=1`. |
 | `/status` | JSON: `projects`, `running` (launcher tmux), `extrc`, `desk`, per-session `states`, `git`, `roots`, `login`, `settings`, and the pinned `model`. |
 | `/create?proj=P[&model=M]` | Make the project, then launch it on `M` (same values as `/launch`). An unknown `M` fails before anything is made. |
@@ -136,7 +136,7 @@ cd remoteclaude
 ./install.sh
 ```
 
-It installs `tmux` if missing, generates a token (stored at
+It needs Python 3.12 or newer. It installs `tmux` if missing, generates a token (stored at
 `~/.config/rc-launcher/token`, never in the repo), registers the state hook,
 loads the service (launchd on macOS, systemd --user on Linux), and prints your
 phone URL plus the remaining host-specific steps. See [RUNBOOK.md](RUNBOOK.md)

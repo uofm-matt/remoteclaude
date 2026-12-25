@@ -1,9 +1,8 @@
 # Minimal pyproject — not a packaged project (no [project] table). Carries the ruff lint
 # floor and the bandit config that CI enforces.
 [tool.coverage.run]
-# The project's measured set — every shipped module, so a bare `coverage run` measures the
-# same thing CI's explicit --source does (and tooling that reads coverage config sees a
-# configured set, not "whatever the suite imported"). Grouped as the import graph layers:
+# The project's measured set: every shipped module, not "whatever the suite imported".
+# Grouped as the import graph layers:
 source = [
     # leaves
     "rc_claude", "rc_paths", "rc_settings", "rc_state", "rc_templates", "rc_tmux",
