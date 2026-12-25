@@ -115,6 +115,10 @@ Mac's LAN IP. The Mac still runs no Tailscale.
   talks to the URL you configure. If you ever reach the Mac by a different
   IP/hostname, no change needed — cleartext is permitted for all hosts (LAN/tailnet
   only in practice).
+- HTTPS with a private CA: `gh variable set RC_CA_PEM < ~/.config/rc-launcher/tls/ca.pem`
+  (made by `rcgo cert`, see `api/README.md`). Builds then trust that CA and no other for
+  HTTPS. `ca.pem` is public; never set the variable from `ca.key` or `server.pem`. The
+  variable alone moves nothing: the app uses HTTPS once its URL is an `https://` one.
 - Tapping a file in `/files` downloads it (non-renderable files) or previews it
   (PDF/image), via `DownloadManager` with the auth cookie attached.
 - No third-party dependencies — just the Android SDK and Kotlin stdlib, matching the

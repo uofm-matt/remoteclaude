@@ -11,9 +11,10 @@ import (
 	"strings"
 )
 
-// v1 is the API of api/v1.yaml, under /api/v1, on the same port as the old routes. It has its
-// own credential (a device token in Authorization: Bearer, never a cookie or a query value)
-// and its own answers: 2xx means it is as asked, anything else is a Problem with a detail.
+// v1 is the API of api/v1.yaml, under /api/v1. It answers on the HTTPS port only; the old routes
+// answer on both ports. It has its own credential (a device token in Authorization: Bearer,
+// never a cookie or a query value) and its own answers: 2xx means it is as asked, anything else
+// is a Problem with a detail.
 // This file owns the router, the token check and the helpers every handler shares; the
 // handlers are in v1_launcher.go (status, launch, stop, projects, settings) and v1_files.go
 // (folder, file, upload).
@@ -43,6 +44,10 @@ var v1Routes = map[string]v1Handler{
 func (s *Server) serveV1(w http.ResponseWriter, r *http.Request) {
 	// A body that was not read leaves the connection unusable, so a refusal closes it.
 	hasBody := r.Method == http.MethodPut || r.Method == http.MethodPost
+	if r.TLS == nil { // before the token check, so plain HTTP never says whether a token is good
+		s.problem(w, r, http.StatusForbidden, "this API is served over HTTPS only", hasBody)
+		return
+	}
 	if !s.deviceFor(bearer(r)) {
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		s.problem(w, r, http.StatusUnauthorized, "no valid device token", hasBody)

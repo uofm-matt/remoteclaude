@@ -65,6 +65,8 @@ jobs:
           # RC_HOST comes from a repo *variable* (not tracked) so the source keeps a
           # generic default while your builds bake the real host.
           RC_HOST: ${{ vars.RC_HOST }}
+          # The private CA's public certificate, also a variable. Empty means no private CA.
+          RC_CA_PEM: ${{ vars.RC_CA_PEM }}
           KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
           KEYSTORE_PASS: ${{ secrets.KEYSTORE_PASS }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
@@ -72,6 +74,15 @@ jobs:
           echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/rc.keystore"
           export KEYSTORE_FILE="$RUNNER_TEMP/rc.keystore"
           gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Guard — the private CA is in the APK, and no key is
+        if: vars.RC_CA_PEM != ''
+        working-directory: android
+        run: |
+          unzip -p app/build/outputs/apk/debug/app-debug.apk res/raw/rc_ca.pem > "$RUNNER_TEMP/ca.pem"
+          openssl x509 -in "$RUNNER_TEMP/ca.pem" -noout -subject -enddate
+          if grep -q 'PRIVATE KEY' "$RUNNER_TEMP/ca.pem"; then
+            echo '::error::a private key is in the APK'; exit 1; fi
 
       - name: Guard — no auth token can reach the APK
         working-directory: android
