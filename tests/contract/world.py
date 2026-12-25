@@ -146,6 +146,8 @@ class World(contextlib.ExitStack):
         subprocess.run(
             ["openssl", "req", "-x509", "-nodes", "-newkey", "ec"]
             + ["-pkeyopt", "ec_paramgen_curve:secp384r1", "-days", "2"]
+            # macOS's LibreSSL otherwise spells the curve out, which Go cannot read
+            + ["-pkeyopt", "ec_param_enc:named_curve"]
             + ["-subj", "/CN=contract", "-addext", "subjectAltName=IP:127.0.0.1"]
             + ["-keyout", str(key), "-out", str(cert)],
             check=True,

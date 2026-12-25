@@ -6,6 +6,7 @@ package main
 import (
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net"
@@ -45,15 +46,17 @@ func main() {
 		Protocols:         new(http.Protocols),
 	}
 	srv.Protocols.SetHTTP1(true) // no HTTP/2: the contract suite only speaks HTTP/1.1
-	if _, err := os.Stat(cfg.serverCert()); err == nil {
-		if _, err := cfg.tlsConfig().GetCertificate(nil); err != nil {
-			log.Fatal(cfg.serverCert(), ": ", err)
-		}
+	// Having no certificate is a choice. One that cannot be used, or a taken port, stops the
+	// server here, because running on without HTTPS would look like a network fault to clients.
+	switch _, err := cfg.loadServerCert(); {
+	case errors.Is(err, os.ErrNotExist):
+		fmt.Println("no HTTPS and no v1 API: make a certificate with `rcgo cert HOST`")
+	case err != nil:
+		log.Fatal(cfg.serverCert(), ": ", err)
+	default:
 		ln := listen(cfg.Bind, cfg.TLSPort)
 		fmt.Printf("rcgo on https://%s\n", ln.Addr())
 		go func() { log.Fatal(srv.ServeTLS(ln, "", "")) }()
-	} else {
-		fmt.Println("no HTTPS and no v1 API: make a certificate with `rcgo cert HOST`")
 	}
 	ln := listen(cfg.Bind, cfg.Port)
 	fmt.Printf("rcgo on http://%s parent=%s\n", ln.Addr(), cfg.Parent)
