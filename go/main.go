@@ -27,6 +27,10 @@ type Server struct {
 
 func main() {
 	cfg := loadConfig()
+	// The first session starts the tmux server, and every later session inherits what that saw.
+	// An ./install.sh run in one of them would take this server's ports for the caller's choice.
+	os.Unsetenv("RC_LAUNCHER_PORT")
+	os.Unsetenv("RC_TLS_PORT")
 	if len(os.Args) > 1 && os.Args[1] == "token" {
 		os.Exit(tokenCommand(cfg, os.Args[2:]))
 	}
