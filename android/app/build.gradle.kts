@@ -1,17 +1,20 @@
 import java.security.cert.CertificateFactory
+import javax.inject.Inject
 
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
+    id("org.jetbrains.kotlin.plugin.serialization")
 }
 
 android {
     namespace = "com.matt.rclauncher"
-    compileSdk = 34
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "com.matt.rclauncher"
         minSdk = 29
+        // shortcut: 34, because 35 limits a data-sync service to 6 hours a day and 37 asks the
+        // user before the app may reach the local network; raise it when a phone refuses 34
         targetSdk = 34
         // CI stamps each build so two APKs can be told apart (the token dialog shows both):
         // the workflow run number, which only rises, and the commit it was built from.
@@ -89,11 +92,54 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = "17"
+}
+
+/** Writes the Kotlin client for api/v1.yaml, so the app cannot disagree with the document. */
+abstract class GenerateClient @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
+    @get:InputFile @get:PathSensitive(PathSensitivity.NONE) abstract val spec: RegularFileProperty
+    @get:Classpath abstract val generator: ConfigurableFileCollection
+    @get:OutputDirectory abstract val out: DirectoryProperty
+
+    @TaskAction
+    fun run() {
+        out.get().asFile.deleteRecursively()
+        exec.javaexec {
+            classpath = generator
+            mainClass.set("org.openapitools.codegen.OpenAPIGenerator")
+            args(
+                "generate", "-g", "kotlin", "-i", spec.get().asFile, "-o", out.get().asFile,
+                "--global-property", "models,apis=Launcher:Files,supportingFiles,modelDocs=false,apiDocs=false,modelTests=false,apiTests=false",
+                "--additional-properties",
+                listOf(
+                    "packageName=com.matt.rclauncher.api", "sourceFolder=kotlin",
+                    "library=jvm-okhttp4", "serializationLibrary=kotlinx_serialization",
+                    "useCoroutines=true", "enumUnknownDefaultCase=true", "omitGradleWrapper=true",
+                ).joinToString(","),
+            )
+        }
     }
 }
 
+val openapiGenerator: Configuration by configurations.creating
+
+val generateClient by tasks.registering(GenerateClient::class) {
+    spec = rootDir.resolve("../api/v1.yaml")
+    generator.from(openapiGenerator)
+}
+
+androidComponents {
+    onVariants { it.sources.kotlin!!.addGeneratedSourceDirectory(generateClient, GenerateClient::out) }
+}
+
+// the server a contract test talks to is part of its input, or a second run would be skipped
+tasks.withType<Test>().configureEach { inputs.property("server", System.getenv("RC_TLS_BASE") ?: "") }
+
 dependencies {
-    testImplementation("junit:junit:4.13.2")  // JVM unit tests for the pure upload-resume logic
+    openapiGenerator("org.openapitools:openapi-generator-cli:7.28.0")
+
+    implementation("com.squareup.okhttp3:okhttp:5.5.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.12.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
+
+    testImplementation("junit:junit:4.13.2")
 }

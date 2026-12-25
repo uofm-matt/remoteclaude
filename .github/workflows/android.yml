@@ -14,6 +14,10 @@ on:
       - 'android/*.gradle.kts'
       - 'android/gradle.properties'
       - 'android/gradle/**'
+      - 'android/*.sh'
+      - 'api/v1.yaml'
+      - 'go/**'
+      - 'tests/contract/world.py'
       - '.github/workflows/android.yml'
   pull_request:
     paths:
@@ -21,6 +25,10 @@ on:
       - 'android/*.gradle.kts'
       - 'android/gradle.properties'
       - 'android/gradle/**'
+      - 'android/*.sh'
+      - 'api/v1.yaml'
+      - 'go/**'
+      - 'tests/contract/world.py'
       - '.github/workflows/android.yml'
 
 permissions:
@@ -46,16 +54,21 @@ jobs:
           packages: 'platform-tools'
 
       - name: Install SDK packages
-        run: sdkmanager "platforms;android-34" "build-tools;34.0.0"
+        run: sdkmanager "platforms;android-37.0" "build-tools;37.0.0"
 
-      - name: Set up Gradle 8.7
+      - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.7'
+          gradle-version: '9.9.4'
 
-      - name: Unit tests (upload resume logic)
-        working-directory: android
-        run: gradle testDebugUnitTest --no-daemon --stacktrace
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+
+      - run: sudo apt-get update && sudo apt-get install -y tmux
+
+      - name: Unit tests, and the client against a real Go server
+        run: ./android/contract-test.sh
 
       - name: Build debug APK
         working-directory: android
@@ -73,7 +86,7 @@ jobs:
         run: |
           echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/rc.keystore"
           export KEYSTORE_FILE="$RUNNER_TEMP/rc.keystore"
-          gradle assembleDebug --no-daemon --stacktrace
+          gradle assembleDebug --stacktrace
 
       - name: Guard — the APK trusts the private CA alone, and holds no key
         if: vars.RC_CA_PEM != ''
@@ -85,7 +98,7 @@ jobs:
           unzip -p "$apk" res/raw/rc_ca.der | openssl x509 -inform DER -noout -fingerprint -sha256 > "$RUNNER_TEMP/in-apk"
           echo "$RC_CA_PEM" | openssl x509 -noout -fingerprint -sha256 > "$RUNNER_TEMP/wanted"
           cmp "$RUNNER_TEMP/in-apk" "$RUNNER_TEMP/wanted"
-          "$ANDROID_HOME/build-tools/34.0.0/aapt2" dump xmltree --file res/xml/network_security_config.xml "$apk" | tee "$RUNNER_TEMP/config"
+          "$ANDROID_HOME/build-tools/37.0.0/aapt2" dump xmltree --file res/xml/network_security_config.xml "$apk" | tee "$RUNNER_TEMP/config"
           grep -q trust-anchors "$RUNNER_TEMP/config"
           if [ "$(grep -c 'E: certificates' "$RUNNER_TEMP/config")" != 1 ] || grep -Eq '"(system|user)"' "$RUNNER_TEMP/config"; then
             echo '::error::the app trusts something besides the private CA'; exit 1; fi
