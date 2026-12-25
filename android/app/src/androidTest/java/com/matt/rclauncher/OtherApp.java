@@ -21,8 +21,9 @@ import java.util.List;
 /**
  * Another app that shares files, and not always well. The first part of the path says how:
  * lies has a size that is too small, fresh makes its file anew each time, range is a part of a
- * bigger file, stream has no size, sized is a stream with one, short ends before it, long goes on
- * after it, breaks fails halfway, hangs never sends, silent does not say its name.
+ * bigger file, stream has no size, sized is a stream with one, late a sized one that starts
+ * further in, short ends before its size, long goes on after it, breaks fails halfway, hangs
+ * never sends, silent does not say its name.
  * It runs in a process of its own, where the app's Kotlin library is not, so it is Java.
  */
 public class OtherApp extends ContentProvider {
@@ -54,11 +55,12 @@ public class OtherApp extends ContentProvider {
 
     @Override public AssetFileDescriptor openAssetFile(Uri uri, String mode) throws FileNotFoundException {
         long size = switch (how(uri)) {
-            case "sized", "short", "range" -> SIZE;
+            case "sized", "late", "short", "range" -> SIZE;
             case "long" -> SIZE / 2;
             default -> AssetFileDescriptor.UNKNOWN_LENGTH;
         };
-        return new AssetFileDescriptor(openFile(uri, mode), how(uri).equals("range") ? BEFORE : 0, size);
+        boolean later = how(uri).equals("range") || how(uri).equals("late");
+        return new AssetFileDescriptor(openFile(uri, mode), later ? BEFORE : 0, size);
     }
 
     @Override public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
@@ -84,6 +86,7 @@ public class OtherApp extends ContentProvider {
     private static void send(ParcelFileDescriptor to, String how) {
         boolean breaks = how.equals("breaks");
         try (OutputStream out = new ParcelFileDescriptor.AutoCloseOutputStream(to)) {
+            if (how.equals("late")) out.write(new byte[BEFORE]);
             out.write(content(), 0, breaks || how.equals("short") ? SIZE / 2 : SIZE);
             if (breaks) to.closeWithError("the other app gave up");
         } catch (IOException e) {
