@@ -1,3 +1,5 @@
+import java.security.cert.CertificateFactory
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -54,14 +56,16 @@ android {
     }
 
     // RC_CA_PEM is the public certificate of the private CA that signed the Mac's HTTPS
-    // certificate (`rcgo cert`). With it, this build trusts that CA and nothing else for
-    // HTTPS; without it, the phone's own list. The debug folder overrides the file in main.
+    // certificate (`rcgo cert`). With it, every build trusts that CA and nothing else for
+    // HTTPS; without it, the phone's own list. A build type's folder overrides the file in
+    // main. Only the one parsed certificate is written, so nothing else in the variable, such
+    // as a second CA or a key, can reach the APK. The folder is not under build/, which a
+    // `clean` in the same run would empty after this has run.
     System.getenv("RC_CA_PEM")?.takeIf { it.isNotBlank() }?.let { pem ->
-        require("BEGIN CERTIFICATE" in pem) { "RC_CA_PEM is not a PEM certificate" }
-        require("PRIVATE KEY" !in pem) { "RC_CA_PEM holds a private key: use ca.pem only" }
-        val res = layout.buildDirectory.dir("generated/rc-ca/res").get().asFile
+        val ca = CertificateFactory.getInstance("X.509").generateCertificates(pem.byteInputStream()).single()
+        val res = rootDir.resolve(".gradle/rc-ca/res")
         res.resolve("raw").mkdirs()
-        res.resolve("raw/rc_ca.pem").writeText(pem.trim() + "\n")
+        res.resolve("raw/rc_ca.der").writeBytes(ca.encoded)
         res.resolve("xml").mkdirs()
         res.resolve("xml/network_security_config.xml").writeText(
             """<?xml version="1.0" encoding="utf-8"?>
@@ -74,7 +78,7 @@ android {
 </network-security-config>
 """
         )
-        sourceSets.getByName("debug").res.srcDir(res)
+        for (type in listOf("debug", "release")) sourceSets.getByName(type).res.srcDir(res)
     }
 
     buildFeatures {

@@ -75,13 +75,21 @@ jobs:
           export KEYSTORE_FILE="$RUNNER_TEMP/rc.keystore"
           gradle assembleDebug --no-daemon --stacktrace
 
-      - name: Guard — the private CA is in the APK, and no key is
+      - name: Guard — the APK trusts the private CA alone, and holds no key
         if: vars.RC_CA_PEM != ''
         working-directory: android
+        env:
+          RC_CA_PEM: ${{ vars.RC_CA_PEM }}
         run: |
-          unzip -p app/build/outputs/apk/debug/app-debug.apk res/raw/rc_ca.pem > "$RUNNER_TEMP/ca.pem"
-          openssl x509 -in "$RUNNER_TEMP/ca.pem" -noout -subject -enddate
-          if grep -q 'PRIVATE KEY' "$RUNNER_TEMP/ca.pem"; then
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          unzip -p "$apk" res/raw/rc_ca.der | openssl x509 -inform DER -noout -fingerprint -sha256 > "$RUNNER_TEMP/in-apk"
+          echo "$RC_CA_PEM" | openssl x509 -noout -fingerprint -sha256 > "$RUNNER_TEMP/wanted"
+          cmp "$RUNNER_TEMP/in-apk" "$RUNNER_TEMP/wanted"
+          "$ANDROID_HOME/build-tools/34.0.0/aapt2" dump xmltree --file res/xml/network_security_config.xml "$apk" | tee "$RUNNER_TEMP/config"
+          grep -q trust-anchors "$RUNNER_TEMP/config"
+          if [ "$(grep -c 'E: certificates' "$RUNNER_TEMP/config")" != 1 ] || grep -Eq '"(system|user)"' "$RUNNER_TEMP/config"; then
+            echo '::error::the app trusts something besides the private CA'; exit 1; fi
+          if unzip -p "$apk" | grep -aq 'PRIVATE KEY-'; then
             echo '::error::a private key is in the APK'; exit 1; fi
 
       - name: Guard — no auth token can reach the APK
