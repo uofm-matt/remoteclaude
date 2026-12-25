@@ -57,6 +57,50 @@ if [ "${1:-}" = "--reload" ]; then
   exit 0
 fi
 
+# --https: build the Go server (go/) and run it as its own service beside the launcher, which
+# is not touched. It starts from a copy of the launcher's installed settings, so run this again
+# after changing those, and after a change to go/.
+if [ "${1:-}" = "--https" ]; then
+  # shortcut: launchd only, add a systemd unit when a Linux host needs it
+  [ "$OS" = Darwin ] || { echo "!! --https is macOS only so far"; exit 1; }
+  AGENTS="$HOME/Library/LaunchAgents"; RCGO="$HOME/.local/bin/rcgo"; TLS="$HOME/.config/rc-launcher/tls"
+  [ -f "$AGENTS/com.matt.rc-launcher.plist" ] || { echo "!! run ./install.sh first"; exit 1; }
+  case "$(installed RC_LAUNCHER_PORT)" in 8788|8789) echo "!! the launcher is on a port this service needs (8788, 8789)"; exit 1 ;; esac
+  mkdir -p "$(dirname "$RCGO")"
+  go -C "$REPO/go" build -trimpath -o "$RCGO.new" . || { echo "!! go build failed; nothing changed"; exit 1; }
+  mv "$RCGO.new" "$RCGO"
+  # without a certificate the server runs on plain HTTP only, and with a bad one not at all
+  openssl x509 -noout -checkend 0 -in "$TLS/server.pem" >/dev/null 2>&1 || { echo "!! no valid certificate: run '$RCGO cert <lan-ip> <name>.local', then this again"; exit 1; }
+  "$PY" - "$AGENTS" "$RCGO" <<'EOF'
+import plistlib
+import sys
+from pathlib import Path
+
+agents, rcgo = Path(sys.argv[1]), sys.argv[2]
+service = plistlib.loads((agents / "com.matt.rc-launcher.plist").read_bytes())
+logs = Path(service["StandardOutPath"]).parent
+service |= {
+    "Label": "com.matt.rc-https",
+    "ProgramArguments": [rcgo],
+    "StandardOutPath": str(logs / "rc-https.log"),
+    "StandardErrorPath": str(logs / "rc-https.err"),
+}
+# the server always opens a plain port too, and the launcher has 8787
+service["EnvironmentVariables"] |= {"RC_LAUNCHER_PORT": "8789", "RC_TLS_PORT": "8788"}
+(agents / "com.matt.rc-https.plist").write_bytes(plistlib.dumps(service))
+EOF
+  launchctl enable "gui/$(id -u)/com.matt.rc-https"  # first: launchd loads no label that is disabled
+  launchctl bootout "gui/$(id -u)/com.matt.rc-https" 2>/dev/null || true
+  # bootout can return before the old process is gone, and bootstrap fails until it is
+  for try in 1 2 3 4 5; do
+    launchctl bootstrap "gui/$(id -u)" "$AGENTS/com.matt.rc-https.plist" && break
+    [ "$try" = 5 ] && { echo "!! launchd did not load it, so HTTPS is down; run this again"; exit 1; }
+    sleep 1
+  done
+  echo "==> loaded; curl --cacert $TLS/ca.pem https://127.0.0.1:8788/version to confirm it answers"
+  exit 0
+fi
+
 echo "==> rc-launcher install (repo: $REPO, os: $OS)"
 
 # 1. python3 + tmux (tmux holds each session so it survives the request returning)
