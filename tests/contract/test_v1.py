@@ -1,8 +1,8 @@
 """The v1 contract (api/v1.yaml), held against a real server process in a sealed world.
 
 Written from the document alone. V1Client.call checks each answer against it; the assertions
-here are the rules a schema cannot say. The suite skips itself when the server does not serve
-/api/v1 (the default Python launcher does not). It speaks HTTPS and verifies the certificate.
+here are the rules a schema cannot say. The suite skips itself only for
+the default Python launcher, which has no /api/v1. It speaks HTTPS and verifies the certificate.
 A world per class.
 """
 
@@ -30,8 +30,8 @@ ROOT = os.geteuid() == 0
 NOT_ROOT = unittest.skipIf(ROOT, "root can write anywhere")
 JSON = {"Content-Type": "application/json"}
 STREAM = {"Content-Type": "application/octet-stream"}
-# Documented answers that no sealed world can provoke: a session that survives a kill.
 PROBLEM = "application/problem+json"
+# Documented answers that no sealed world can provoke: a session that survives a kill.
 UNREACHABLE = {("POST", "/stop", 409)}
 served = threading.Event()
 
@@ -57,19 +57,10 @@ class V1Case(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.world = cls.enterClassContext(World())
         cls.client = spec.V1Client(cls.world)
-        # Skipped only when neither port knows v1. A server that answers it on the wrong port,
-        # or whose HTTPS is down, fails instead.
-        try:
-            over_tls = cls.client.raw("GET", "/api/v1/status").status
-        except ConnectionRefusedError:
-            on_plain = plain(cls.world, "GET", "/status")
-            if on_plain.status == 200 or (
-                on_plain.headers.get_content_type() == PROBLEM
-            ):
-                raise
-            raise unittest.SkipTest("the server does not serve /api/v1") from None
-        if over_tls != 200:
-            raise RuntimeError(f"/api/v1/status over HTTPS is a {over_tls}")
+        # Only the default server may lack v1. Asking a server whether it has one would let a
+        # broken one skip its own test.
+        if not os.environ.get("RC_CONTRACT_CMD"):
+            raise unittest.SkipTest("the Python launcher does not serve /api/v1")
         served.set()
         cls.populate()
 
@@ -91,7 +82,7 @@ class V1Case(unittest.TestCase):
 
     def problem(self, reply: spec.Reply, status: int) -> None:
         self.assertEqual(reply.status, status, reply.body)
-        self.assertEqual(reply.headers.get_content_type(), "application/problem+json")
+        self.assertEqual(reply.headers.get_content_type(), PROBLEM)
         self.assertTrue(reply.json["detail"])
 
 
@@ -122,6 +113,19 @@ class Transport(V1Case):
                     self.assertEqual(reply.headers["Connection"], "close")
         self.problem(plain(self.world, "DELETE", "/file?path=keep.txt"), 403)
         self.assertTrue((self.world.share / "keep.txt").exists())
+        for method in ("HEAD", "OPTIONS", "PATCH"):
+            reply = plain(self.world, method, "/status")
+            self.assertEqual(reply.status, 403, method)
+
+    def test_a_header_cannot_claim_that_plain_http_was_https(self):
+        for claim in (
+            {"X-Forwarded-Proto": "https"},
+            {"Forwarded": "proto=https"},
+            {"X-Forwarded-Ssl": "on"},
+        ):
+            sent = {"Authorization": f"Bearer {DEVICE_TOKEN}"} | claim
+            reply = spec.Client(self.world).raw("GET", "/api/v1/status", headers=sent)
+            self.problem(reply, 403)
 
     def test_plain_http_does_not_say_whether_a_token_is_good(self):
         good = plain(self.world, "GET", "/status")
