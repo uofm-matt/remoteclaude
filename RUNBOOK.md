@@ -119,16 +119,17 @@ script prints the full URL), then **Add to Home Screen**.
 It builds the Go server into `~/.local/bin/rcgo` and runs it beside the launcher, which keeps
 running untouched on 8787. The first run stops and prints the `rcgo cert` command to make the
 certificate; run that, then this again. The app trusts the certificate only if its build had the
-CA (`android/README.md`), and its saved URL has to be `https://<mac-lan-ip>:8788/?token=<token>`.
+CA (`android/README.md`). Pair a phone with `~/.local/bin/rcgo token new <name>`, which prints a
+device token once. `rcgo token list` and `rcgo token revoke` need no restart.
 
 - Run it again after a change in `go/`, and after re-running `install.sh` with new settings: the
   service holds a copy of the launcher's. `--reload` restarts the launcher only.
-- After rotating the token, or replacing the whole `tls` folder:
+- After rotating the launcher's token, or replacing the whole `tls` folder:
   `launchctl kickstart -k gui/$(id -u)/com.matt.rc-https`.
 - launchd restarts it if it dies. The watchdog does not check it, so a hang shows up only as the
   app's "can't reach" screen. Logs: `~/Library/Logs/rc-launcher/rc-https.log` and `.err`.
 - To stop using it: `launchctl bootout gui/$(id -u)/com.matt.rc-https`, delete its plist from
-  `~/Library/LaunchAgents`, and put the plain URL back in the app. `./uninstall.sh` unloads it with
+  `~/Library/LaunchAgents`. The app has nothing to talk to then. `./uninstall.sh` unloads it with
   the rest and leaves `~/.local/bin/rcgo`.
 
 ## Daily use
@@ -297,12 +298,11 @@ that lands outside `~/rc-share`, including symlinks that point out of it.
   `http://<mac-lan-ip>:8787/files`. Folders drill in; files stream (PDFs and images
   preview inline, everything else downloads). Upload with the **+ upload** button
   (multiple files at once); they PUT into the folder you're viewing. **Long-press** a
-  file to delete it (asks first). Uploads and deletes work in the phone app's web view
-  too, no app rebuild needed — they're page + server, not native.
+  file to delete it (asks first). The Android app has its own files screen, over v1.
 - **Mount on Windows (optional).** SMB is an optional second door for drive-letter
   workflows — HTTP already does read + upload + delete (realpath-confined; see the
   Upload protocol section). Do not "restore" a read-only HTTP share: uploads are
-  load-bearing for the phone app's share-target and the resumable-upload clients. Enable it once: System Settings → General → Sharing → **File Sharing**, add *only*
+  load-bearing for the files page. Enable it once: System Settings → General → Sharing → **File Sharing**, add *only*
   `~/rc-share`, protocol SMB, guest off. Two gotchas the Apple docs skip: tick your user
   **On** in *Options* (that stores the SMB password hash — without it auth fails with no
   clear error), and mount by **IP**, not name — the subnet route carries unicast only, so
@@ -313,17 +313,18 @@ that lands outside `~/rc-share`, including symlinks that point out of it.
 Writes — HTTP upload, local `cp` from sessions, and SMB from Windows — all land in the
 same folder. HTTP uploads are token-gated and `realpath`-confined to `~/rc-share` exactly
 like reads (one `within_share()` boundary): a filename that resolves outside it is refused.
-The Android share target uploads are **resumable**: bytes stream into a `.rcpart` temp
+Uploads are **resumable**: bytes stream into a `.rcpart` temp
 (hidden from the listing) and a dropped connection resumes from the last received byte —
-the app `HEAD`s the path for `X-Rc-Have`, then `PUT`s from that offset with `X-Rc-Total`,
+the files page `HEAD`s the path for `X-Rc-Have`, then `PUT`s from that offset with `X-Rc-Total`,
 and the server renames to the final name once the temp reaches the total. Matters over a
 flaky link (Starlink/Tailscale), where restarting an 82 MB upload from zero is painful.
 
 ## Upload protocol
 
 The resumable upload is one wire contract implemented three times: the Python server
-(`rc_launcher.py` `_upload`/`do_HEAD`), the browser JS on the `/files` page, and the
-Android share target (`UploadActivity`/`UploadLogic`). Change one, check the other two.
+(`rc_launcher.py` `_upload`/`do_HEAD`), the Go server, and the browser JS on the `/files` page.
+Change one, check the other two. The Android app left it on 2026-12-25 for v1's own upload
+(`api/v1.yaml`), so app builds before that need it too.
 
 - `PUT /files/<path>` streams the body into a hidden `.rcpart` temp, never the final
   name. Request headers:
