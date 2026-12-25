@@ -89,7 +89,9 @@ jobs:
           grep -q trust-anchors "$RUNNER_TEMP/config"
           if [ "$(grep -c 'E: certificates' "$RUNNER_TEMP/config")" != 1 ] || grep -Eq '"(system|user)"' "$RUNNER_TEMP/config"; then
             echo '::error::the app trusts something besides the private CA'; exit 1; fi
-          if unzip -p "$apk" | grep -aq 'PRIVATE KEY-'; then
+          # by way of a file: grep -q closing a pipe early would read as "no key" under pipefail
+          unzip -p "$apk" > "$RUNNER_TEMP/whole-apk"
+          if grep -aq 'PRIVATE KEY-' "$RUNNER_TEMP/whole-apk"; then
             echo '::error::a private key is in the APK'; exit 1; fi
 
       - name: Guard — no auth token can reach the APK
