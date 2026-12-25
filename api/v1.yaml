@@ -11,6 +11,8 @@ info:
     The computer may run macOS or Linux, and nothing here depends on which.
 
     Rules for every operation:
+    - It is served over HTTPS only. Over plain HTTP every path is a 403 Problem, whatever the
+      token, and nothing is done. The rest of these rules are about HTTPS.
     - A 2xx means it is as asked. Every other status is a failure, and `detail` says why in
       words for a person. Each operation gives a status one meaning, so a client decides by
       the status alone.

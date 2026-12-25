@@ -179,7 +179,7 @@ class V1Client:
     ) -> Reply:
         """One request to a full target, unchecked. token None sends no credential."""
         sent = ({"Authorization": f"Bearer {token}"} if token else {}) | (headers or {})
-        conn = self.world.connect()
+        conn = self.world.connect_tls()
         try:
             conn.request(method, target, body, sent)
             r = conn.getresponse()

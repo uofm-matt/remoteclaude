@@ -53,6 +53,30 @@ android {
         }
     }
 
+    // RC_CA_PEM is the public certificate of the private CA that signed the Mac's HTTPS
+    // certificate (`rcgo cert`). With it, this build trusts that CA and nothing else for
+    // HTTPS; without it, the phone's own list. The debug folder overrides the file in main.
+    System.getenv("RC_CA_PEM")?.takeIf { it.isNotBlank() }?.let { pem ->
+        require("BEGIN CERTIFICATE" in pem) { "RC_CA_PEM is not a PEM certificate" }
+        require("PRIVATE KEY" !in pem) { "RC_CA_PEM holds a private key: use ca.pem only" }
+        val res = layout.buildDirectory.dir("generated/rc-ca/res").get().asFile
+        res.resolve("raw").mkdirs()
+        res.resolve("raw/rc_ca.pem").writeText(pem.trim() + "\n")
+        res.resolve("xml").mkdirs()
+        res.resolve("xml/network_security_config.xml").writeText(
+            """<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="@raw/rc_ca" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>
+"""
+        )
+        sourceSets.getByName("debug").res.srcDir(res)
+    }
+
     buildFeatures {
         buildConfig = true
     }
