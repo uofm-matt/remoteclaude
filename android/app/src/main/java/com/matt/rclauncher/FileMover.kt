@@ -52,6 +52,7 @@ internal class FileMover(
         try {
             // not stream.createInputStream(), which stops at the declared size without a word
             ParcelFileDescriptor.AutoCloseInputStream(stream.parcelFileDescriptor).use { from ->
+                onPhone { skipFully(from, stream.startOffset) }
                 copy.outputStream().use { to ->
                     val buffer = ByteArray(1 shl 16)
                     while (true) {
