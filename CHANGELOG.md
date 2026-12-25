@@ -2,6 +2,11 @@
 
 Human-facing chronological record; newest first. One entry per change — what and why.
 
+## 2026-12-25
+
+- Android: the app gets a client for the v1 API, generated from `api/v1.yaml` at build time and tested in CI against a real Go server. Nothing in the app uses it yet. Why: the app is moving from a web view to native screens, and a client made from the document cannot drift from it. `Server.kt` leaves out members that are null, because the server refuses a null setting and the generator sends one.
+- Android: Gradle 9.9.4, Android plugin 9.5, Kotlin 2.4 and SDK 37 for building; the app still targets 34. Why: the libraries need them. Targeting 35 or later would cap background transfers at 6 hours a day, and 37 asks before the app may reach the local network. Every library and plugin is pinned by checksum in `gradle/verification-metadata.xml`.
+
 ## 2026-12-24
 
 - `./install.sh --https` runs the Go server as its own LaunchAgent (`com.matt.rc-https`, HTTPS on 8788) beside the Python launcher. Why: the Android app now uses the `https://` address, and a server started by hand would leave it without one after a restart. The service gets a copy of the launcher's installed settings with its own ports, so the two agree and the launcher is never touched. It also opens plain 8789, which gives away nothing that 8787 does not. `uninstall.sh` unloads it. Linux has no unit yet, and the watchdog does not check it.
