@@ -94,7 +94,7 @@ class DeskTest(MockedToolsCase):
         root = os.path.join(rc_config.PARENT, "proj")
         self.desk = {
             "111": desk(root),
-            "222": desk(root, command="claude \u2028111 x --remote-control p"),
+            "222": desk(root, command="claude --model \u2028111 --remote-control p"),
         }
         self.assertEqual(rc_desk.desktop_sessions("proj"), [111])
         self.assertEqual(rc_desk.remote_sessions("proj"), [222])
@@ -365,7 +365,7 @@ class RealScanTest(unittest.TestCase):
             # sh in between, or the session would be our own child
             via = ("/bin/sh", "-c", '"$0" "$@"; :', link, "-c", "read _")
             start("desk", *via)
-            start("remote", *via, "x", "--remote-control", "y")
+            start("remote", *via[:-1], " --remote-control y 2>/dev/null || read _")
             start("ours", link, "-c", "read _")
             want = {("desk", False), ("remote", True)}
             deadline = time.monotonic() + 5

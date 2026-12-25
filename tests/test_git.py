@@ -14,7 +14,9 @@ from unittest import mock
 import rc_config
 import rc_git
 
-from tests._harness import MockedToolsCase, env, proc, respond, restore_globals
+from tests._harness import MockedToolsCase, env, proc, restore_globals
+
+RUN = subprocess.run  # which MockedToolsCase replaces
 
 
 class GitStateTest(unittest.TestCase):
@@ -199,7 +201,11 @@ class SnapshotBranchTest(MockedToolsCase):
 
     def test_snapshot_not_a_repo(self):
         env(self, RC_SNAPSHOT="1")
-        self.responses = {"is-inside-work-tree": proc(returncode=1)}
+        self.responses = {
+            "is-inside-work-tree": proc(
+                returncode=128, stderr="not a git repository (or any"
+            )
+        }
         self.assertIsNone(rc_git.snapshot("proj"))
 
     def test_snapshot_clean_tree_returns_none(self):
@@ -210,26 +216,15 @@ class SnapshotBranchTest(MockedToolsCase):
         }
         self.assertIsNone(rc_git.snapshot("proj"))
 
-    def test_snapshot_returncode_only_git_calls_stay_bytes(self):
-        # Gate lead: routing rev-parse/update-ref through _git() silently added text=True,
-        # so an undecodable byte in git's stderr would raise UnicodeDecodeError out of
-        # launch(); those two only read .returncode and must not decode. `stash create`
-        # reads stdout and legitimately decodes.
-        seen = []
-
-        def run(cmd, **kw):
-            seen.append((cmd, kw.get("text")))
-            return respond(cmd, self.desk, self.responses)
-
-        subprocess.run = run
-        self.responses = {"stash create": proc(stdout="abc123\n")}
+    def test_a_byte_that_is_no_text_in_gits_answer_does_not_stop_a_launch(self):
+        git = Path(self.tmp, "git")
+        git.write_text("#!/bin/sh\nprintf 'caf\\351: refused' >&2; exit 1\n")
+        git.chmod(0o755)
+        subprocess.run = RUN
         env(self, RC_SNAPSHOT="1")
-        rc_git.snapshot("proj")
-        modes = {c[4]: text for c, text in seen if c[0] == rc_config.GIT}
-        self.assertEqual(modes.get("rev-parse"), False)
-        self.assertEqual(modes.get("update-ref"), False)
-        self.assertEqual(modes.get("stash"), True)
-
-
-if __name__ == "__main__":
-    unittest.main()
+        with (
+            mock.patch.object(rc_config, "GIT", str(git)),
+            mock.patch.object(rc_config, "log_event") as log,
+        ):
+            self.assertIsNone(rc_git.snapshot("proj"))
+        self.assertIn("refused", log.call_args.args[2])

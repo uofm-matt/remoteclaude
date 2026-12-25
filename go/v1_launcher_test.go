@@ -252,7 +252,7 @@ func TestV1LaunchStop(t *testing.T) {
 
 	r := launch(`{"project":"doomed"}`)
 	wantCode(t, r, 409)
-	if !strings.Contains(r.body, "Claude looks logged out") || w.s.hasSession(sessionName("doomed")) {
+	if !strings.Contains(r.body, "Claude looks logged out") || !strings.Contains(r.body, "It said: Please log in") || w.s.hasSession(sessionName("doomed")) {
 		t.Errorf("failed launch: %s", r.body)
 	}
 

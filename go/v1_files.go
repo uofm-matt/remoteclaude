@@ -174,7 +174,7 @@ func (s *Server) entryOf(dir string, de fs.DirEntry) (v1Entry, bool) {
 	if err != nil {
 		return v1Entry{}, false
 	}
-	e := v1Entry{Name: name, ModifiedAt: fi.ModTime().UTC().Format(time.RFC3339)}
+	e := v1Entry{Name: name, ModifiedAt: rfc3339(fi.ModTime())}
 	switch {
 	case fi.IsDir():
 		e.IsFolder = true
@@ -185,6 +185,15 @@ func (s *Server) entryOf(dir string, de fs.DirEntry) (v1Entry, bool) {
 		return v1Entry{}, false
 	}
 	return e, true
+}
+
+// rfc3339 writes t as the document promises. The format has four digits for the year, and a disk
+// can hold a date past that, which one client's parser would refuse with the whole folder.
+func rfc3339(t time.Time) string {
+	if t = t.UTC(); t.Year() < 0 || t.Year() > 9999 {
+		t = time.Unix(0, 0).UTC()
+	}
+	return t.Format(time.RFC3339)
 }
 
 func (s *Server) v1Download(w http.ResponseWriter, r *http.Request, q url.Values) {

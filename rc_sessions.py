@@ -11,11 +11,10 @@ env_opts, the fresh-relaunch fallback) in an order that must hold, one project a
 
 import contextlib
 import html
-import json
 import os
 import re
+import shlex
 import subprocess
-import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -28,8 +27,9 @@ import rc_settings
 import rc_tmux
 from rc_claude import CLAUDE, auth_status
 from rc_page import PAGE
-from rc_state import RANK, STATE_DIR, valid_states
+from rc_state import RANK, STATE_DIR, forget, valid_states
 from rc_templates import fill, js
+from rc_trust import ensure_trusted
 
 
 @cfg.ttl_cached(lambda: cfg.LOGIN_TTL)
@@ -45,8 +45,8 @@ def session_states() -> dict[str, str]:
     out: dict[str, str] = {}
     for d in valid_states(STATE_DIR):
         # st is already a RANK key (valid_states)
-        proj, st = d.get("project") or "", d["state"]
-        if proj and RANK[st] > RANK.get(out.get(proj, ""), 0):
+        proj, st = d.get("project"), d["state"]
+        if proj and isinstance(proj, str) and RANK[st] > RANK.get(out.get(proj, ""), 0):
             out[proj] = st
     return out
 
@@ -107,43 +107,6 @@ def page() -> bytes:
     )
 
 
-def ensure_trusted(proj: str) -> None:
-    """Pre-accept the workspace trust dialog for the project dir. `claude remote-control`
-    refuses to start in an untrusted dir, exiting 1 before it registers with the relay — so
-    the app never sees the session and the phone tap silently does nothing, and no trust
-    dialog is reachable from the phone. Atomic replace, and only when the flag is missing, to
-    avoid racing claude's own frequent writes to this file."""
-    key = cfg.project_dir(proj)
-    try:
-        d = json.loads(Path(cfg.CLAUDE_JSON).read_text())
-    except FileNotFoundError:
-        return  # no ~/.claude.json yet — nothing to pre-trust
-    except (OSError, json.JSONDecodeError) as e:
-        # unreadable/corrupt: surface it, don't 500 the launch
-        cfg.log_event("trust", proj, f"skip: {e}")
-        return
-    entry = d.setdefault("projects", {}).setdefault(key, {})
-    if entry.get("hasTrustDialogAccepted"):
-        return
-    entry.setdefault("allowedTools", [])
-    entry.setdefault("mcpServers", {})
-    entry["hasTrustDialogAccepted"] = True
-    # a UNIQUE temp in the same dir: two concurrent first-time-trust launches through a
-    # shared temp name could tear ~/.claude.json (and 500 the loser on a vanished temp).
-    fd, tmp = tempfile.mkstemp(
-        dir=os.path.dirname(cfg.CLAUDE_JSON), prefix=".claude.json.rc"
-    )
-    # disk full / unwritable: log and continue, don't 500 the launch or orphan a temp
-    try:
-        with os.fdopen(fd, "w") as f:
-            json.dump(d, f, indent=2)
-        os.replace(tmp, cfg.CLAUDE_JSON)
-    except OSError as e:
-        with contextlib.suppress(OSError):
-            os.unlink(tmp)
-        cfg.log_event("trust", proj, f"skip write: {e}")
-
-
 def rc_name(proj: str) -> str:
     """The Remote Control session name the phone app shows — hostname-prefixed so a
     session's Mac origin is visible in the app's own list (frostwrym/proj)."""
@@ -198,10 +161,17 @@ def has_desk_thread(proj: str) -> bool:
     return False
 
 
+# whole words: a folder called authors-site is not a login problem
+_LOGIN = re.compile(
+    r"\b((un|o)?auth(enticat\w*|ori[sz]\w*)?|logged out|log in|login|credentials?)\b"
+)
+
+
 def death_reason(sess: str) -> str:
     """Why a just-launched RC session died, read from its dead pane."""
     target = rc_tmux.pane(sess)  # -S: "Pane is dead" scrolls a short error into history
-    out = rc_tmux.tmux("capture-pane", "-t", target, "-pS", "-50").stdout
+    # -J: a pane is 80 columns wide, and the last piece of a wrapped error says little
+    out = rc_tmux.tmux("capture-pane", "-t", target, "-pJS", "-50").stdout
     last = next(
         (
             s
@@ -211,10 +181,11 @@ def death_reason(sess: str) -> str:
         "",
     )
     low = last.lower()
+    # the guess at the cause never replaces the line, which may be about something else
     if "trust" in low:
-        return "untrusted dir"
-    if any(w in low for w in ("auth", "logged out", "log in", "login", "credential")):
-        return "login expired — run `claude /login` on the Mac"
+        return f"untrusted dir; it said: {last[:80]}"
+    if _LOGIN.search(low):
+        return f"login expired — run `claude /login` on the Mac; it said: {last[:80]}"
     return last[:80] or "exited immediately"
 
 
@@ -228,6 +199,10 @@ _PROMPT_ANSWERS = MappingProxyType(
 )
 
 
+# how far up from the bottom a dialog's last line and its whole body may reach
+_FOOTER_LINES, _DIALOG_LINES = 3, 8
+
+
 def _settle_prompt(sess: str, proj: str) -> str:
     """Detect and answer a known interactive prompt in the freshly-spawned session.
     Claude can survive the liveness window stuck at a prompt the phone never sees —
@@ -235,17 +210,32 @@ def _settle_prompt(sess: str, proj: str) -> str:
     the session is absent from the app (hit live: the resume-cost prompt on a
     9h/833k-token thread). Returns '' when there is no prompt or it was answered;
     a death reason for an UNKNOWN confirm-style prompt (fail loudly, never
-    phantom-succeed)."""
+    phantom-succeed). A dialog takes the place of the input box, so it is looked for at the
+    bottom of the pane only: a resumed thread may well show these words higher up."""
     pane = rc_tmux.tmux("capture-pane", "-t", rc_tmux.pane(sess), "-p").stdout
+    dialog = [s for ln in pane.splitlines() if (s := ln.strip())][-_DIALOG_LINES:]
     for sentinel, (keys, note) in _PROMPT_ANSWERS.items():
-        if sentinel in pane:
+        if any(sentinel in ln for ln in dialog):
             rc_tmux.tmux("send-keys", "-t", rc_tmux.pane(sess), *keys)
             cfg.log_event("launch", proj, note)
             return ""
-    if "Enter to confirm" in pane:
-        first = next((s for ln in pane.splitlines() if (s := ln.strip())), "prompt")
-        return f"stuck at interactive prompt: {first[:60]}"
+    if any("Enter to confirm" in ln for ln in dialog[-_FOOTER_LINES:]):
+        return f"stuck at interactive prompt: {dialog[0][:60]}"
     return ""
+
+
+def _pane_dead(sess: str) -> bool:
+    listed = rc_tmux.tmux("list-panes", "-t", rc_tmux.pane(sess), "-F", "#{pane_dead}")
+    return (
+        "0" not in listed.stdout.split()
+    )  # one line per pane, should someone split it
+
+
+def _close_dead(sess: str) -> str:
+    """Close a session whose claude is gone, and say why it died."""
+    reason = death_reason(sess)
+    rc_tmux.tmux("kill-session", "-t", f"={sess}")
+    return reason
 
 
 def _spawn(sess: str, proj: str, cmd: list[str], env_opts: list[str]) -> str:
@@ -263,26 +253,23 @@ def _spawn(sess: str, proj: str, cmd: list[str], env_opts: list[str]) -> str:
             "-s",
             sess,
             *env_opts,
-            "-c",
-            cfg.project_dir(proj),
-            " ".join(cmd),
+            shlex.join(cmd),
+            # in the same call, so a command that exits at once still leaves its pane to read
+            *(";", "set-option", "-t", rc_tmux.pane(sess), "remain-on-exit", "on"),
         ],
+        cwd=cfg.project_dir(proj),  # not -c, in which tmux expands a #
         check=False,
     ).returncode:
         return "tmux new-session failed"
-    rc_tmux.tmux("set-option", "-t", rc_tmux.pane(sess), "remain-on-exit", "on")
     time.sleep(3)
-    listed = rc_tmux.tmux("list-panes", "-t", rc_tmux.pane(sess), "-F", "#{pane_dead}")
-    dead = listed.stdout.strip()
-    if dead != "0":
-        reason = death_reason(sess)
-        rc_tmux.tmux("kill-session", "-t", f"={sess}")
-        return reason
+    if _pane_dead(sess):
+        return _close_dead(sess)
     if reason := _settle_prompt(sess, proj):
         rc_tmux.tmux("kill-session", "-t", f"={sess}")
         return reason
     rc_tmux.tmux("set-option", "-t", rc_tmux.pane(sess), "remain-on-exit", "off")
-    return ""
+    # one that died since the first look left a dead pane, which would count as live for good
+    return _close_dead(sess) if _pane_dead(sess) else ""
 
 
 def _session_env(sess: str, proj: str) -> list[str]:
@@ -330,6 +317,7 @@ def launch(proj: str, model: str | None = None) -> tuple[str, str | None]:
     if kind := live_kind(proj):
         return "already", kind
     sess = rc_tmux.session_name(proj)
+    forget(STATE_DIR, proj)
     ensure_trusted(proj)
     if snap := rc_git.snapshot(proj):
         cfg.log_event("snap", proj, snap)
@@ -347,6 +335,7 @@ def launch(proj: str, model: str | None = None) -> tuple[str, str | None]:
     return ("failed", reason) if reason else ("launched", None)
 
 
+@rc_tmux.one_at_a_time
 def stop(proj: str) -> tuple[str, str | None]:
     """Close proj's session however it was started. A launcher tmux session is stopped
     gracefully — double SIGINT so claude deregisters from the relay, kill-session only as the
@@ -357,6 +346,7 @@ def stop(proj: str) -> tuple[str, str | None]:
     sess = rc_tmux.session_name(proj)
     if rc_tmux.has_session(sess):
         if rc_tmux.graceful_stop(sess, wait=cfg.STOP_WAIT):
+            forget(STATE_DIR, proj)
             rc_desk.live_claudes.invalidate()  # else its cached scan now badges as extrc
             return "stopped", None
         return "failed", "still alive after SIGINT and kill-session"
@@ -398,7 +388,7 @@ def create(proj: str) -> tuple[str, str | None]:
         return "badname", f"{proj} is a category"
     # a root label (even a currently-down root) is not a flat project — don't let create()
     # mkdir PARENT/<label> and permanently shadow an offline root
-    if proj in cfg.configured_root_labels():
+    if proj.casefold() in cfg.configured_root_labels():
         return "badname", f"{proj} is a root label"
     path = cfg.project_dir(proj)
     try:
@@ -406,5 +396,6 @@ def create(proj: str) -> tuple[str, str | None]:
     except FileExistsError:  # an existing project, or a second tap racing the first
         return "exists", None
     rc_git.init(path)
+    rc_git.git_state.invalidate()  # a poll in between saw a folder that was no repo yet
     Path(path, "CLAUDE.md").write_text(f"# {proj}\n")
     return "created", None

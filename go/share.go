@@ -197,7 +197,7 @@ func (s *Server) drainBody(w http.ResponseWriter, r *http.Request, tmp string, o
 	remaining := length
 	buf := make([]byte, 65536)
 	for remaining > 0 {
-		_ = rc.SetReadDeadline(time.Now().Add(time.Minute)) // a stalled link, like the Python 60 s timeout
+		_ = rc.SetReadDeadline(time.Now().Add(stallTimeout))
 		n, rerr := r.Body.Read(buf[:min(int64(len(buf)), remaining)])
 		if n > 0 {
 			if _, werr := f.Write(buf[:n]); werr != nil {

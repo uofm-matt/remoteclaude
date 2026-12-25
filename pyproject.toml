@@ -6,11 +6,11 @@
 # configured set, not "whatever the suite imported"). Grouped as the import graph layers:
 source = [
     # leaves
-    "rc_claude", "rc_settings", "rc_state", "rc_templates", "rc_tmux",
+    "rc_claude", "rc_paths", "rc_settings", "rc_state", "rc_templates", "rc_tmux",
     # settings, then the process probes built on them
-    "rc_config", "rc_desk", "rc_git",
+    "rc_config", "rc_desk", "rc_git", "rc_trust",
     # the launcher's two clusters and its web tier
-    "rc_sessions", "rc_share", "rc_launcher", "rc_page", "rc_files_page",
+    "rc_sessions", "rc_share", "rc_http", "rc_launcher", "rc_page", "rc_files_page",
     # standalone entry points
     "rc_status", "rc_state_hook", "rc_healthcheck", "rc_guard",
 ]

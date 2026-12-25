@@ -19,10 +19,7 @@ import hmac
 import json
 import mimetypes
 import os
-import socket
-import sys
 import threading
-from http.server import ThreadingHTTPServer
 from urllib.parse import parse_qs, quote, urlsplit
 
 import rc_config as cfg
@@ -30,6 +27,7 @@ import rc_http
 import rc_sessions
 import rc_settings
 import rc_share
+import rc_tmux
 
 
 def _is_files(path: str) -> bool:
@@ -201,7 +199,9 @@ class Handler(rc_http.SafeHandler):
         project's remote-control session however it was started — a launcher tmux session or
         an external `claude --remote-control` — so a legacy ext=1 is now redundant, not wrong."""
         proj = q.get("proj", [""])[0]
-        if proj not in cfg.projects():
+        # a session outlives its project's folder, and must still be closable
+        closable = path == "/stop" and proj in rc_tmux.running()
+        if not closable and proj not in cfg.projects():
             return self._json_error(404, "unknown project")
         want_model = ""
         if path == "/stop":
@@ -382,22 +382,6 @@ class Handler(rc_http.SafeHandler):
         pass  # access lines are logged by _send (>=400 only), not by http.server
 
 
-class Server(ThreadingHTTPServer):
-    def server_bind(self):
-        # No Nagle: _send writes headers and body separately, and the body waited ~41 ms for
-        # the client's delayed ACK on a reused connection. Set on the listener, which every
-        # connection inherits: the stdlib's disable_nagle_algorithm sets it per connection,
-        # and macOS refuses that once the client has hung up.
-        self.socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, True)
-        super().server_bind()
-
-    def handle_error(self, request, client_address):
-        # a client RST / dropped connection mid-request is normal on a lossy link (Starlink):
-        # keep it out of the error log (which never rotates). Only real errors get a traceback.
-        if not isinstance(sys.exc_info()[1], (ConnectionError, BrokenPipeError)):
-            super().handle_error(request, client_address)
-
-
 if __name__ == "__main__":
     if not cfg.TOKEN:
         raise SystemExit(
@@ -407,4 +391,4 @@ if __name__ == "__main__":
         f"rc-launcher on {cfg.BIND}:{cfg.PORT} parent={cfg.PARENT} spawn={rc_settings.spawn()}"
     )
     threading.Thread(target=rc_share.sweep_loop, daemon=True).start()
-    Server((cfg.BIND, cfg.PORT), Handler).serve_forever()
+    rc_http.Server((cfg.BIND, cfg.PORT), Handler).serve_forever()

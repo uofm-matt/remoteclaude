@@ -103,8 +103,20 @@ _finished: dict[str, tuple[str, int, int]] = {}
 
 
 def finalize(tmp: str, target: str) -> None:
-    """Rename a complete temp into place and remember what it became."""
-    os.replace(tmp, target)
+    """Rename a complete temp into place and remember what it became. When that fails the
+    temp gives up its last byte: HEAD reports its size, and a client that finds every byte
+    there takes the file as stored. One byte short, it sends that and the rename runs again."""
+    try:
+        os.replace(tmp, target)
+    except OSError:
+        with contextlib.suppress(OSError):
+            # no following: by now the name may be a link to a file outside the share
+            fd = os.open(tmp, os.O_WRONLY | os.O_NOFOLLOW)
+            try:
+                os.ftruncate(fd, os.fstat(fd).st_size - 1)
+            finally:
+                os.close(fd)
+        raise
     if tmp == f"{target}.rcpart":  # without an X-Rc-Id the key is only the name
         return
     with contextlib.suppress(OSError):  # the upload is stored whether or not this works
@@ -189,7 +201,7 @@ def rows_html(target: str, rel: str) -> str:
                 f"<span class=nm>{html.escape(name)}/</span></a></li>"
             )
         else:
-            when = f"{datetime.fromtimestamp(st.st_mtime, MT):%m/%d %H:%M}"
+            when = _when(st.st_mtime)
             files.append(
                 f'<li {data}><a href="{href}"><span class=nm>{html.escape(name)}'
                 f"</span><span class=meta>{human_size(st.st_size)} &middot; "
@@ -197,6 +209,13 @@ def rows_html(target: str, rel: str) -> str:
             )
     rows = dirs + files
     return "\n".join(rows) if rows else "<li class=empty>empty</li>"
+
+
+def _when(mtime: float) -> str:
+    try:
+        return f"{datetime.fromtimestamp(mtime, MT):%m/%d %H:%M}"
+    except (OSError, OverflowError, ValueError):  # a date past the year 9999
+        return "?"
 
 
 def human_size(n: float) -> str:

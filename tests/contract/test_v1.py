@@ -11,6 +11,7 @@ import json
 import os
 import socket
 import ssl
+import shutil
 import subprocess
 import threading
 import time
@@ -435,6 +436,7 @@ class Sessions(V1Case):
         w = cls.world
         for name in ("plain", "grp/named", "deskside", "ext", "quiet", "race", "owned"):
             w.project(name)
+        w.project("removed")
         (w.project("dies") / ".claude-dies").write_text("boom: no luck\n")
         (w.project("late") / ".claude-late").touch()
         cls.desk = w.session("deskside")
@@ -452,6 +454,7 @@ class Sessions(V1Case):
                 "plain": pool.submit(launch, "plain", model=None),
                 "named": pool.submit(launch, "grp/named", model=cls.other),
                 "dies": pool.submit(launch, "dies"),
+                "removed": pool.submit(launch, "removed"),
                 "late": pool.submit(launch, "late"),
                 "desk": pool.submit(launch, "deskside"),
                 "ext": pool.submit(launch, "ext"),
@@ -497,6 +500,28 @@ class Sessions(V1Case):
         self.assertIn("RC_SHARE_DIR=", shown)
         self.assertNotIn("RC_LAUNCHER_PORT=", shown)
         self.assertNotIn("RC_TLS_PORT=", shown)
+
+    def test_a_session_outlives_its_folder_and_can_still_be_stopped(self):
+        shutil.rmtree(self.world.projects / "removed")
+        self.assertEqual(self.project("removed")["sessions"][0]["kind"], "launcher")
+        ids = [p["id"] for p in self.client.get("/status").json["projects"]]
+        self.assertEqual(ids, sorted(ids))
+        said = {"state": "working", "project": "removed", "ts": time.time()}
+        state = self.world.states / "removed.json"
+        state.write_bytes(dumps(said))
+        body = dumps({"project": "removed", "kind": "launcher"})
+        got = self.client.call("POST", "/stop", body, headers=JSON).json
+        self.assertEqual((got["changed"], got["project"]["sessions"]), (True, []))
+        self.assertFalse(state.exists())
+        ids = [p["id"] for p in self.client.get("/status").json["projects"]]
+        self.assertNotIn("removed", ids)
+
+    def test_a_tmux_session_of_another_shape_is_not_the_launchers(self):
+        for name in ("phantom extra", "a+b+c"):
+            tmux = [self.world.tmux, "new-session", "-d", "-s", f"rc-{name}"]
+            subprocess.run([*tmux, "sleep 60"], env=self.world.env, check=True)
+        ids = {p["id"] for p in self.client.get("/status").json["projects"]}
+        self.assertEqual(ids & {"phantom", "phantom extra", "a/b/c"}, set())
 
     def test_a_second_launch_starts_nothing_and_keeps_the_model(self):
         got = self.second.json

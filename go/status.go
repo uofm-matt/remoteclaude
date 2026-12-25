@@ -198,6 +198,23 @@ func (s *Server) sessionStates() map[string]string {
 	return out
 }
 
+// forgetStates drops what proj's ended sessions left. One that crashed or was killed never ran
+// its SessionEnd hook, and its last state would go on speaking for the project until
+// RC_STATE_TTL, over the next session's own.
+func (s *Server) forgetStates(proj string) {
+	entries, _ := os.ReadDir(s.cfg.StateDir)
+	for _, e := range entries {
+		f := filepath.Join(s.cfg.StateDir, e.Name())
+		if filepath.Ext(f) != ".json" {
+			continue
+		}
+		var d struct{ Project any }
+		if b, err := os.ReadFile(f); err == nil && json.Unmarshal(b, &d) == nil && d.Project == proj {
+			_ = os.Remove(f)
+		}
+	}
+}
+
 type statusSettings struct {
 	Fork     bool `json:"fork"`
 	Worktree bool `json:"worktree"`

@@ -216,7 +216,8 @@ function render(){
   band('#pinnedWrap','#pinned',getPinned().filter(n=>PROJECTS.includes(n)),f);
   // Live = every session /status reports live, however it was launched (tmux, external RC or
   // desk), ordered working > waiting > plain-live — not the localStorage launch history below
-  const liveSet=new Set([...RUNNING,...EXT,...DESK].filter(n=>PROJECTS.includes(n)));
+  // A launcher session is listed even when its project's folder is gone: only its ✕ ends it.
+  const liveSet=new Set([...RUNNING,...[...EXT,...DESK].filter(n=>PROJECTS.includes(n))]);
   const rank=n=>STATES[n]==='working'?0:STATES[n]==='waiting'?1:2;
   band('#liveWrap','#live',[...liveSet].sort((a,b)=>rank(a)-rank(b)||a.localeCompare(b)),f);
   // Recent is launch history minus what's live now, so a live project isn't double-listed
@@ -259,7 +260,7 @@ async function go(n){
       render();toast(n+' already live ('+(k||'?')+') \u2014 \u2715 to stop it first'+(j.note?'; '+j.note:''));return;}
     RUNNING.add(n);pushRecent(n);render();
     toast('\u2713 launched '+n+(mv?' on '+mv:''));
-  }catch(e){STARTING.delete(n);render();toast('failed: '+n);}
+  }catch(e){STARTING.delete(n);render();toast('failed: '+n);}finally{LASTPOLL='';}
 }
 async function stopSess(n,kind){
   LASTPOLL='';
@@ -272,7 +273,7 @@ async function stopSess(n,kind){
     if(kind==='desk')DESK.delete(n);else if(kind==='ext')EXT.delete(n);else RUNNING.delete(n);
     render();
     toast(j.status==='idle'?n+' was already closed':'\u2715 closed '+n);
-  }catch(e){toast('failed to close '+n);}
+  }catch(e){toast('failed to close '+n);}finally{LASTPOLL='';}
 }
 async function createProj(n){
   LASTPOLL='';
@@ -293,12 +294,13 @@ async function createProj(n){
     else if(j.launch&&j.launch!=='launched')
       toast('created '+n+', start failed: '+(j.launch_reason||j.launch));
     else toast('\u2713 created & started '+n+(mv?' on '+mv:''));
-  }catch(e){STARTING.delete(n);drop();render();toast('failed: '+n);}
+  }catch(e){STARTING.delete(n);drop();render();toast('failed: '+n);}finally{LASTPOLL='';}
 }
 // a poll that lands mid-touch, or says what the last one did, rebuilds nothing: render()
 // re-sorts, and rows that move under a finger send the tap to another project
-// A user action rewrites the local state before the server confirms it, so it clears LASTPOLL
-// and the next poll always reconciles. TOUCHED goes stale after 8 s in case a touchend never
+// A user action rewrites the local state before the server confirms it, so it clears LASTPOLL,
+// at its start and again at its end (a poll may have landed between), and the next poll
+// always reconciles. TOUCHED goes stale after 8 s in case a touchend never
 // arrives (a native dialog opened mid-press).
 let TOUCHED=0,LASTPOLL='';
 addEventListener('touchstart',()=>{TOUCHED=Date.now();},{passive:true});
@@ -327,7 +329,8 @@ async function setToggle(name,on){
   try{const r=await fetch('/settings?name='+name+'&on='+(on?1:0));const j=await r.json();
     if(j.status!=='set'){toast('\u2717 '+(j.reason||j.status||'failed'));syncSettings();return;}
     SETTINGS[name]=on;toast('\u2713 '+name+' '+(on?'on':'off'));
-  }catch(e){toast('failed');syncSettings();}}
+  }catch(e){toast('failed');syncSettings();}finally{LASTPOLL='';}
+}
 const showTheme=()=>{$('#themeName').textContent=themeAt(+$('#theme').value);};
 $('#theme').value=posOf(loadTheme(localStorage));showTheme();
 $('#theme').oninput=e=>{const m=themeAt(+e.target.value);applyTheme(document.documentElement,m);saveTheme(localStorage,m);showTheme();};
@@ -370,7 +373,7 @@ addEventListener('touchstart',function(e){if(se.scrollTop<=0){y0=e.touches[0].cl
 addEventListener('touchmove',function(e){if(!a)return;dy=e.touches[0].clientY-y0;
 if(dy>0&&se.scrollTop<=0){b.style.height=Math.min(dy*0.5,46)+'px';b.textContent=dy>T?'\u21bb release to refresh':'\u21bb pull to refresh';}else{a=false;b.style.height='0';}},{passive:true});
 addEventListener('touchend',function(){if(!a)return;a=false;
-if(dy>T&&window.rcBusy&&window.rcBusy()&&!confirm('An upload is running. Stop it and reload?')){
+if(dy>T&&window.rcBusy&&window.rcBusy()&&!confirm('A transfer is running. Stop it and reload?')){
 b.style.height='0';return;}
 if(dy>T){b.style.height='46px';b.textContent='\u21bb refreshing\u2026';location.reload();}else{b.style.height='0';}});})();
 </script>

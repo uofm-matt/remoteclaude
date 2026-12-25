@@ -4,6 +4,26 @@ Human-facing chronological record; newest first. One entry per change — what a
 
 ## 2026-12-25
 
+- Bug hunt, both servers. Each fix has a test that fails without it, and what the two servers share is tested against both (`tests/contract`).
+  - A desk session whose prompt mentions `remote-control` or `--rc` counts as a desk session. Why: a plain stop took it for a phone session and killed it. `ps` does not show where a prompt starts, so `claude "a prompt" --rc` counts as a desk session too: the wrong guess that closes nothing.
+  - A launch and a stop forget the state a crashed session left behind. Why: its last word went on showing over the next session's for hours.
+  - A failed launch says the line `claude` died with beside the guess at the cause. Why: a proxy's `403 unauthorized` read as an expired login and hid the real reason.
+  - The resume and confirm dialogs are looked for at the bottom of the screen only. Why: a resumed thread that shows those words was reported as a failed launch, or was sent the dialog's keys.
+  - A session whose project folder is gone can be stopped, and is still listed, in v1 as well. Why: it was unreachable from the phone. A tmux session whose name the launcher cannot have given is not listed. Why: that name went into the page as it was.
+  - A folder or a program path with a space, a quote or a `#` works in a launch. Why: tmux and its shell took them apart. tmux is now called in the folder instead of being told its name.
+  - Folders are kept in the case the disk has. Why: a root typed in another case matched no running session, so a launch started a second one in it. A new project cannot take the name of a root in any case. Why: on a Mac that hid the root.
+  - A `roots.json` that does not parse is left alone and adding a root fails. Why: it was overwritten, and the roots it named were lost. An empty file is an empty list, and a linked one stays a link.
+  - A named pipe is refused as a root. Why: the request waited forever.
+  - A snapshot that git refuses, or does not finish in 30 seconds, is logged, and the launch goes on. Why: the first was silent (a merge that is not resolved or a damaged repository, for two), and the second held a stop as well in the Python server.
+  - A linked `~/.claude.json` stays a link. Why: the first launch replaced the link by a copy.
+  - An upload whose last step fails gives up its last byte. Why: the client found every byte there and called the file stored. It does not follow a link that took the part's place.
+  - A finished upload no longer reloads the files page while a download runs. Why: the reload ended the download.
+  - A session that dies while the launcher looks away for a moment is a failed launch. Why: its dead window counted as a live session from then on.
+- Bug hunt, Python launcher: a folder with an impossible date lists, a failed snapshot is not reported as made, two first launches both keep their trust flag, a burst of connections is not refused, a new project shows its branch at once, a `~/.claude.json` that cannot be rewritten no longer fails the launch, a command that exits at once leaves its last line to read (the Go server had this fix already), a pull to refresh asks first during a download as it does during an upload, and `/version` changes with the page scripts too. Why: each lost something without saying so.
+- Bug hunt, Go server.
+  - A client that stops sending or taking is dropped after a minute without progress, also when it asks only for answers without a body. Why: each one held its connection for good, with no token needed.
+  - The old `/launch`, `/stop` and `/create` take the same turns as v1. Why: a stop during a launch answered "stopped" and left the session running.
+  - `/version` is the build that runs, also after an install has replaced the file. `rcgo token` and `rcgo cert` no longer sweep the share. An empty `RC_TMUX_BIN` means `tmux`. A share folder behind a link, or a link to one, may be made after the start. A state folder may have any name. A path too long for the disk is refused before the upload and not after it. A new project shows its branch at once. A date past the year 9999 is not sent, because it breaks the format the API promises.
 - The Android app is native. Projects, sessions, settings and files are Compose screens on the v1 API, uploads and downloads run in one background queue, and the web view is gone. Why: transfers had to survive leaving the app, and a device token that starts sessions belongs in an app that speaks only HTTPS. Pairing takes the address and a token from `rcgo token new`, kept encrypted by the phone's Keystore; the launcher's own token, which the web view kept in its address and cookie, is deleted from the phone at the first start. Lost on the phone, because v1 leaves them out on purpose: adding a project root and closing `external` sessions.
 - Android: plain HTTP is off in every build, and TLS comes from the Conscrypt in the app. Why: Android's own TLS offered only X25519 to our server, and this one agrees on the post-quantum X25519MLKEM768.
 - Android CI runs the whole app on an emulator (Android 10 and 16) against a real Go server and keeps pictures of the screens. Why: there is no Android toolchain on the Mac, and nothing had ever driven the app before it reached a phone.

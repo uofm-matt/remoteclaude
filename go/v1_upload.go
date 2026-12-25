@@ -236,6 +236,11 @@ func (s *Server) locate(up *upload, discard bool) *refusal {
 	up.target, up.dir = target, filepath.Dir(target)
 	up.pathKey = digest(target)[:16]
 	up.id = digest(target, strconv.FormatInt(up.size, 10), up.key)[:32]
+	for _, p := range []string{target, up.partial()} { // now, not after the last byte
+		if _, err := os.Lstat(p); errors.Is(err, syscall.ENAMETOOLONG) {
+			return &refusal{400, "the path is too long for the disk"}
+		}
+	}
 	if s.targetIsFolder(target) {
 		if discard {
 			s.dropPartials(up, true)
@@ -419,7 +424,7 @@ func (s *Server) v1PutUpload(w http.ResponseWriter, r *http.Request, q url.Value
 	rc := http.NewResponseController(w)
 	buf := make([]byte, chunkSize)
 	for remaining := r.ContentLength; remaining > 0; {
-		_ = rc.SetReadDeadline(time.Now().Add(time.Minute)) // a stalled link
+		_ = rc.SetReadDeadline(time.Now().Add(stallTimeout))
 		n, rerr := r.Body.Read(buf[:min(int64(len(buf)), remaining)])
 		if n > 0 {
 			p.mu.Lock()
