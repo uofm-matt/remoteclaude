@@ -95,13 +95,10 @@ it. `api/README.md` covers both, and the `/api/v1` draft for a native app.
 
 ## Android app
 
-Optional. The [`android/`](android/) subproject is a thin native WebView wrapper: a
-home-screen app that loads the launcher's own page chrome-free (no browser URL bar),
-reusing the entire web UI with one server-side accommodation (the files page recognises
-the wrapper's user agent, so downloads go through Android's DownloadManager). It's a sideloaded APK, no Play
-Store. A real installable PWA isn't possible here because the launcher is plain HTTP
-(service workers need a secure context), so the wrapper is the clean way to an app
-frame. Build and install steps in [android/README.md](android/README.md).
+Optional. The [`android/`](android/) subproject is a native app for the Go server's v1 API over
+HTTPS: projects, sessions, and files that keep moving with the app closed. It needs
+`./install.sh --https` and one device token per phone. It's a sideloaded APK, no Play Store.
+Build and install steps in [android/README.md](android/README.md).
 
 ## Why per-project launch
 
