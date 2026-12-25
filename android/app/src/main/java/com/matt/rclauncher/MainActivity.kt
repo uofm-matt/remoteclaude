@@ -72,7 +72,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun Screens(app: RcApp) {
     val server by app.server.collectAsStateWithLifecycle()
-    val choices by app.choices.value.collectAsStateWithLifecycle()
+    val choices by app.choices.state.collectAsStateWithLifecycle()
     var files by rememberSaveable { mutableStateOf(false) }
     RcTheme(choices.theme) {
         when {

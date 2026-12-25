@@ -28,6 +28,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -119,6 +120,15 @@ class TransferService : Service() {
         }
     }
 
+    /** The next file, or null when none waits and no start is still looking up its files' names. */
+    private suspend fun nextFile(): Transfer? {
+        while (true) {
+            Transfers.batch.updateAndGet(Batch::next).current?.let { return it }
+            val naming = taking?.takeIf { it.isActive } ?: return null
+            naming.join()
+        }
+    }
+
     private suspend fun workOff() {
         val shown = scope.launch {
             Transfers.batch.collect {
@@ -126,17 +136,13 @@ class TransferService : Service() {
                 delay(NOTIFY_MS)  // Android drops updates that come faster than it likes
             }
         }
-        var last: Outcome? = null
+        var worked = false  // a late cancel starts the service with nothing to do
         while (true) {
-            Transfers.batch.update(Batch::next)
-            val file = Transfers.batch.value.current
-            if (file == null) {
-                taking?.takeIf { it.isActive }?.join() ?: break
-                continue
-            }
+            val file = nextFile() ?: break
+            worked = true
             awake.acquire(WAKE_MS)
             val to = server.value
-            val move = scope.async { apart { move(file, to) } }
+            val move = scope.async { apart { move(file, to) } }  // waiting for apart's own job would wait for a stuck app
             moving = move
             val outcome = try {
                 move.await()
@@ -146,12 +152,11 @@ class TransferService : Service() {
             }
             Transfers.batch.update { it.finish(outcome) }
             Transfers.outcomes.tryEmit(outcome)
-            last = outcome
         }
         shown.cancel()
         awake.release()
         stopForeground(STOP_FOREGROUND_REMOVE)
-        last?.let { notes.notify(SUMMARY, summary(Transfers.batch.value, it)) }
+        if (worked) notes.notify(SUMMARY, summary(Transfers.batch.value))
         stopSelf(newest)  // not when another start is on its way: that one still has files
     }
 
@@ -189,8 +194,8 @@ class TransferService : Service() {
             .build()
     }
 
-    private fun summary(batch: Batch, last: Outcome): Notification {
-        val single = last.takeIf { batch.total == 1 }
+    private fun summary(batch: Batch): Notification {
+        val single = batch.ended.singleOrNull()
         val failed = batch.failed.lastOrNull()
         val title = when {
             single == null && failed == null -> "${batch.moved.size} files moved"

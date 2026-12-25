@@ -40,38 +40,36 @@ internal data class Batch(
     val waiting: List<Transfer> = emptyList(),
     val current: Transfer? = null,
     val percent: Int = 0,
-    val moved: List<Transfer> = emptyList(),
-    val failed: List<Outcome> = emptyList(),
+    val ended: List<Outcome> = emptyList(),
 ) {
+    val moved get() = ended.filter { it.problem == null }.map { it.transfer }
+    val failed get() = ended.filter { it.problem != null }
     val active get() = current != null || waiting.isNotEmpty()
-    val total get() = moved.size + failed.size + waiting.size + if (current == null) 0 else 1
+    val total get() = ended.size + waiting.size + if (current == null) 0 else 1
 
     /** "2 of 5", or nothing for a single file. */
-    val place get() = if (total > 1) "${moved.size + failed.size + 1} of $total" else ""
+    val place get() = if (total > 1) "${ended.size + 1} of $total" else ""
 
     fun add(files: List<Transfer>): Batch = files.fold(if (active) this else Batch(), Batch::add)
 
     private fun add(file: Transfer): Batch {
         val ahead = waiting + listOfNotNull(current)
         if (ahead.any { it.what == file.what }) return this  // a second tap on a file that is on its way
-        return copy(waiting = waiting + file.apart(ahead + moved))
+        return copy(waiting = waiting + file.withFreeName(ahead + moved))
     }
 
     fun next() = copy(waiting = waiting.drop(1), current = waiting.firstOrNull(), percent = 0)
 
-    fun progress(percent: Int) = copy(percent = percent.coerceIn(0, 100))
+    fun progress(percent: Int) = copy(percent = percent)
 
-    fun finish(outcome: Outcome): Batch {
-        val ended = copy(current = null, percent = 0)
-        return if (outcome.problem == null) ended.copy(moved = moved + outcome.transfer) else ended.copy(failed = failed + outcome)
-    }
+    fun finish(outcome: Outcome) = copy(current = null, percent = 0, ended = ended + outcome)
 
     /** Drops what has not started. It counts as failed, so that the sum stays right. */
-    fun drop() = copy(waiting = emptyList(), failed = failed + waiting.map { Outcome(it, CANCELLED) })
+    fun drop() = copy(waiting = emptyList(), ended = ended + waiting.map { Outcome(it, CANCELLED) })
 
     // Two files called image.jpg, picked from two places, would end as one. Upper and lower case
     // are the same file on a Mac's disk.
-    private fun Transfer.apart(others: List<Transfer>): Transfer {
+    private fun Transfer.withFreeName(others: List<Transfer>): Transfer {
         if (this !is Transfer.Up) return this
         val taken = others.filterIsInstance<Transfer.Up>().filter { it.folder == folder && it.uri != uri }.map { it.name.lowercase() }
         if (name.lowercase() !in taken) return this
