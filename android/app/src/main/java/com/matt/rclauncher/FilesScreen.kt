@@ -51,13 +51,14 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.matt.rclauncher.api.models.Entry
 import java.time.ZoneId
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun FilesScreen(model: FilesViewModel, choices: ChoicesStore, onClose: () -> Unit) {
     val state by model.state.collectAsStateWithLifecycle()
-    val sort = choices.value.collectAsStateWithLifecycle().value.sort
+    val sort = choices.state.collectAsStateWithLifecycle().value.sort
     val batch by Transfers.batch.collectAsStateWithLifecycle()
     var deleting by remember { mutableStateOf<Entry?>(null) }
     val snacks = remember { SnackbarHostState() }
@@ -68,11 +69,11 @@ internal fun FilesScreen(model: FilesViewModel, choices: ChoicesStore, onClose: 
     }
 
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { model.refresh() }
-    LaunchedEffect(model) { model.messages.collect { snacks.show(it) } }
+    LaunchedEffect(model) { model.messages.collectLatest { snacks.show(it) } }
     LaunchedEffect(model) {
-        Transfers.outcomes.collect { outcome ->
+        Transfers.outcomes.collectLatest { outcome ->
             if (outcome.transfer is Transfer.Up && outcome.problem == null) model.refresh()
-            launch { snacks.show(outcome, context) }  // it waits for the snackbar, and the next outcome should not
+            snacks.show(outcome, context)
         }
     }
     BackHandler { if (state.path.isEmpty()) onClose() else model.open(parent(state.path)) }
@@ -90,17 +91,17 @@ internal fun FilesScreen(model: FilesViewModel, choices: ChoicesStore, onClose: 
     ) { inside ->
         PullToRefreshBox(state.loading && state.folder != null, model::refresh, Modifier.padding(inside).fillMaxSize()) {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp, 0.dp, 12.dp, 48.dp)) {
-                item(key = "\u0000head") {
+                item(key = "head") {
                     Crumbs(state.path, model::open)
                     SortBar(sort) { key -> choices.update { it.copy(sort = it.sort.tapped(key)) } }
                 }
-                state.problem?.let { item(key = "\u0000problem") { Banner(it.explained()) } }
+                state.problem?.let { item(key = "problem") { Banner(it.explained()) } }
                 val folder = state.folder
                 if (folder == null) {
-                    if (state.problem == null) item(key = "\u0000wait") { Quiet("loading\u2026") }
+                    if (state.problem == null) item(key = "wait") { Quiet("loading\u2026") }
                     return@LazyColumn
                 }
-                items(folder.items.sorted(sort), key = { it.name }) { entry ->
+                items(folder.items.sorted(sort), key = { "file/${it.name}" }) { entry ->
                     EntryRow(
                         entry,
                         onOpen = {
@@ -110,8 +111,8 @@ internal fun FilesScreen(model: FilesViewModel, choices: ChoicesStore, onClose: 
                         onDelete = { deleting = entry },
                     )
                 }
-                if (folder.items.isEmpty()) item(key = "\u0000none") { Quiet("empty") }
-                if (folder.truncated == true) item(key = "\u0000cut") { Quiet("There are more files than the server lists") }
+                if (folder.items.isEmpty()) item(key = "none") { Quiet("empty") }
+                if (folder.truncated == true) item(key = "cut") { Quiet("There are more files than the server lists") }
             }
         }
     }
@@ -171,7 +172,7 @@ private fun EntryRow(entry: Entry, onOpen: () -> Unit, onDelete: () -> Unit) = R
 ) {
     Text(
         if (entry.isFolder) "${entry.name}/" else entry.name, Modifier.weight(1f),
-        color = if (entry.isFolder) Dots.launcher else MaterialTheme.colorScheme.onSurface,
+        color = if (entry.isFolder) Accents.green else MaterialTheme.colorScheme.onSurface,
         fontFamily = FontFamily.Monospace, maxLines = 2, overflow = TextOverflow.Ellipsis,
     )
     Text(entry.details(ZoneId.systemDefault()), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)

@@ -7,13 +7,12 @@ import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import android.provider.OpenableColumns
-import android.system.ErrnoException
 import android.system.Os
 import android.system.OsConstants
 import android.util.Log
 import android.webkit.MimeTypeMap
 import java.io.File
-import java.io.IOException
+import java.io.FilterInputStream
 import java.io.InputStream
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -51,13 +50,13 @@ internal class FileMover(
         var size = 0L
         try {
             // not stream.createInputStream(), which stops at the declared size without a word
-            ParcelFileDescriptor.AutoCloseInputStream(stream.parcelFileDescriptor).use { from ->
-                onPhone { skipFully(from, stream.startOffset) }
+            PhoneStream(ParcelFileDescriptor.AutoCloseInputStream(stream.parcelFileDescriptor)).use { from ->
+                skipFully(from, stream.startOffset)
                 copy.outputStream().use { to ->
                     val buffer = ByteArray(1 shl 16)
                     while (true) {
                         currentCoroutineContext().ensureActive()
-                        val n = onPhone { from.read(buffer) }
+                        val n = from.read(buffer)
                         if (n < 0) break
                         onPhone { to.write(buffer, 0, n) }
                         size += n
@@ -78,11 +77,10 @@ internal class FileMover(
         sendUntilStored(
             state = { server.uploadState(target) },
             send = { offset ->
-                onPhone(open).use { input ->
-                    onPhone { skipFully(input, offset) }
+                PhoneStream(onPhone(open)).use { input ->
+                    skipFully(input, offset)
                     server.sendUpload(target, offset) { sink ->
-                        val source = PhoneStream(input)
-                        copyExactly(source, size - offset, { bytes, n -> sink.write(bytes, 0, n) }) { sent ->
+                        copyExactly(input, size - offset, { bytes, n -> sink.write(bytes, 0, n) }) { sent ->
                             progress(percent(offset + sent, size))
                         }
                     }
@@ -99,21 +97,17 @@ internal class FileMover(
      * [MAX_TRIES] times never arrives; ask for the rest with a Range when that happens.
      */
     suspend fun download(file: Transfer.Down): Uri {
-        for (tries in 1..<MAX_TRIES) {
+        val job = currentCoroutineContext().job
+        var tries = 1
+        while (true) {
             try {
-                return save(file)
+                return server.download(file.path) { save(file, it.body, job) }
             } catch (e: ServerProblem) {
-                if (!e.mayPass) throw e
+                if (!e.mayPass || tries == MAX_TRIES) throw e
                 Log.w(TAG, "download starts again", e)
             }
-            delay(retryPauseMs(tries))
+            delay(retryPauseMs(tries++))
         }
-        return save(file)
-    }
-
-    private suspend fun save(file: Transfer.Down): Uri {
-        val job = currentCoroutineContext().job
-        return server.download(file.path) { answer -> save(file, answer.body, job) }
     }
 
     private fun save(file: Transfer.Down, body: ResponseBody, job: Job): Uri {
@@ -138,7 +132,7 @@ internal class FileMover(
                     if (n < 0) break
                     onPhone { out.write(buffer, 0, n) }
                     got += n
-                    if (size > 0) progress(percent(got, size))
+                    progress(percent(got, size))
                 }
                 onPhone { out.close() }  // here, where a disk that filled up is not taken for a lost connection
             }
@@ -231,18 +225,15 @@ internal class FileMover(
 /** Runs [work] on the phone's own files, whose failures are not the server's. */
 private inline fun <T> onPhone(work: () -> T): T = try {
     work()
-} catch (e: IOException) {
-    throw e as? PhoneProblem ?: PhoneProblem("The phone's file failed: ${e.message}", e)
-} catch (e: ErrnoException) {
-    throw PhoneProblem("The phone's file failed: ${e.message}", e)
 } catch (e: SecurityException) {  // the sending app took the permission back
     throw PhoneProblem("The file may no longer be read", e)
-} catch (e: RuntimeException) {  // another app's provider can throw anything
-    throw PhoneProblem("The phone's file failed: ${e.message ?: e.javaClass.simpleName}", e)
+} catch (e: Exception) {  // another app's provider can throw anything
+    throw e as? PhoneProblem ?: PhoneProblem("The phone's file failed: ${e.message ?: e.javaClass.simpleName}", e)
 }
 
-/** Reads of the phone's file while a request is being written, so that they fail as its own. */
-private class PhoneStream(private val file: InputStream) : InputStream() {
-    override fun read(): Int = onPhone { file.read() }
-    override fun read(b: ByteArray, off: Int, len: Int): Int = onPhone { file.read(b, off, len) }
+/** A file on the phone, whose failures are told apart from those of the connection it goes over. */
+private class PhoneStream(file: InputStream) : FilterInputStream(file) {
+    override fun read(): Int = onPhone { `in`.read() }
+    override fun read(b: ByteArray, off: Int, len: Int): Int = onPhone { `in`.read(b, off, len) }
+    override fun skip(n: Long): Long = onPhone { `in`.skip(n) }
 }
