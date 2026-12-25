@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- HTTPS only. A build with RC_CA_PEM replaces this file with one that also trusts the
+<!-- HTTPS only. A build with RC_CA_PEM replaces this file with one that trusts the
      private CA and nothing else (app/build.gradle.kts). -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false" />

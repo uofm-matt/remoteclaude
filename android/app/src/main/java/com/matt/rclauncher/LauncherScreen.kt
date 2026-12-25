@@ -65,13 +65,14 @@ import com.matt.rclauncher.api.models.SessionKind
 import com.matt.rclauncher.api.models.SessionState
 import com.matt.rclauncher.api.models.Status
 import com.matt.rclauncher.api.models.StopRequest
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun LauncherScreen(model: LauncherViewModel, app: RcApp, onFiles: () -> Unit) {
     val state by model.state.collectAsStateWithLifecycle()
-    val choices by app.choices.value.collectAsStateWithLifecycle()
+    val choices by app.choices.state.collectAsStateWithLifecycle()
     var filter by rememberSaveable { mutableStateOf("") }
     var settings by rememberSaveable { mutableStateOf(false) }
     var naming by rememberSaveable { mutableStateOf(false) }
@@ -82,12 +83,12 @@ internal fun LauncherScreen(model: LauncherViewModel, app: RcApp, onFiles: () ->
     val owner = LocalLifecycleOwner.current
 
     LaunchedEffect(owner) { owner.repeatOnLifecycle(Lifecycle.State.RESUMED) { model.poll() } }
-    LaunchedEffect(model) { model.messages.collect { snacks.show(it) } }
+    LaunchedEffect(model) { model.messages.collectLatest { snacks.show(it) } }
 
     val status = state.status
     val projects = status?.projects.orEmpty()
     val bands = remember(projects, choices, filter) { bands(projects, choices, filter) }
-    val fresh = newProjectName(filter, projects).takeIf { status != null }
+    val fresh = newProjectName(filter, projects)
 
     fun launch(project: String) {
         filter = ""
@@ -264,7 +265,7 @@ private fun ProjectRow(
         project.git?.let {
             Text(
                 if (it.dirty) "${it.branch} \u25CF" else it.branch, Modifier.widthIn(max = 110.dp),
-                color = if (it.dirty) Dots.waiting else quiet, style = MaterialTheme.typography.labelSmall,
+                color = if (it.dirty) Accents.amber else quiet, style = MaterialTheme.typography.labelSmall,
                 maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
         }
@@ -286,10 +287,10 @@ private fun ProjectRow(
 private fun Dot(session: Session?) {
     val color = when {
         session == null -> Color.Transparent
-        session.state == SessionState.waiting -> Dots.waiting
-        session.kind == SessionKind.launcher -> Dots.launcher
-        session.kind == SessionKind.desk -> Dots.desk
-        else -> Dots.external
+        session.state == SessionState.waiting -> Accents.amber
+        session.kind == SessionKind.launcher -> Accents.green
+        session.kind == SessionKind.desk -> Accents.blue
+        else -> Accents.violet
     }
     Box(
         Modifier.size(12.dp).clip(CircleShape).background(color)

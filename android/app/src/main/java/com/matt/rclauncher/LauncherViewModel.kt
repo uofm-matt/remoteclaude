@@ -130,6 +130,6 @@ internal class LauncherViewModel(application: Application) : AndroidViewModel(ap
 
     companion object {
         const val POLL_MS = 5000L
-        const val SETTINGS = "settings"
+        const val SETTINGS = "the settings"  // no project's name has a space
     }
 }
