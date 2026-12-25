@@ -68,7 +68,7 @@ internal data class UploadTarget(val path: String, val sizeBytes: Long, val key:
  * The v1 API of one computer, with the types that the build generates from api/v1.yaml. The
  * requests are written here, because the generated ones cannot stream a file or be cancelled
  * halfway through an answer. Every failure is a [ServerProblem], and cancelling the coroutine
- * ends its request at once.
+ * ends its request at once, unless it is still looking up a host name.
  */
 internal class Server(private val pairing: Pairing, client: OkHttpClient) {
     val address get() = pairing.address
@@ -121,8 +121,9 @@ internal class Server(private val pairing: Pairing, client: OkHttpClient) {
 
     private suspend fun <T> send(request: Request.Builder, wanted: Int, read: (Response) -> T): T = coroutineScope {
         val call = http.newCall(request.build())
-        // blocking reads and writes do not notice a cancelled coroutine, but they do end with the call
-        val watch = launch(start = CoroutineStart.UNDISPATCHED) {
+        // Blocking reads and writes do not notice a cancelled coroutine, but they do end with the
+        // call. Not on the caller's thread, which may be busy.
+        val watch = launch(Dispatchers.IO, CoroutineStart.UNDISPATCHED) {
             try {
                 awaitCancellation()
             } finally {
