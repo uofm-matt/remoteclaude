@@ -17,9 +17,13 @@ rcgo cert <lan-ip> <name>.local    # every address and name clients will use
 
 That writes `ca.pem`, `ca.key` and `server.pem` in `~/.config/rc-launcher/tls` (`RC_TLS_DIR`), and
 the server then answers on port 8788 (`RC_TLS_PORT`) as well as the plain one. Install `ca.pem` on
-each client; the other two files never leave the computer. The CA can vouch only for the hosts it
-was made with, so its key is no use for posing as another site. A new address means a new CA on
-every client: delete the folder and start again.
+each client; the other two files never leave the computer. The CA can vouch only for TLS servers at
+the hosts it was made with, at names under them, and at this computer's own loopback address, so its key is no use for posing as another
+site. A new address means a new CA on every client: delete the folder and start again.
+
+A server that was started before there was a certificate needs a restart to open the HTTPS port.
+With one, it refuses to start at all if the certificate cannot be used or the port is taken, so
+the old routes are down too until that is fixed.
 
 The server certificate lasts 800 days, because Apple refuses more than 825. Run the same command
 to renew it. The CA stays, and the running server picks the new certificate up by itself. Nothing
@@ -51,10 +55,11 @@ rcgo token revoke ID
 uv run --no-project --python 3.14 --with openapi-spec-validator python -m unittest tests.contract.test_current
 ```
 
-`tests.contract.test_v1` does the same for `v1.yaml` and skips itself when the server has no `/api/v1`.
+`tests.contract.test_v1` does the same for `v1.yaml`. It skips itself for the Python launcher, which has
+no `/api/v1`, and never for a server named as below.
 Each takes 10 to 25 seconds. `tests/contract/world.py` starts the server in a sealed world: its
 own HOME, token, projects, share and tmux socket, and a stand-in `claude`. Real sessions are
-out of reach. It runs on macOS and Linux, and needs `tmux` and `git`.
+out of reach. It runs on macOS and Linux, and needs `tmux`, `git` and `openssl`.
 
 To test another server, such as a Go one, name its command:
 
@@ -64,7 +69,8 @@ RC_CONTRACT_CMD="/path/to/server --flag" uv run ...
 
 That server has to read the `RC_*` variables `world.py` sets, serve in the foreground, and
 drive the same `tmux` and `claude`. For v1 it serves HTTPS on `RC_TLS_PORT` with the certificate and
-key in `RC_TLS_DIR/server.pem`. Everything else about it is free.
+key in `RC_TLS_DIR/server.pem`: TLS 1.3 and HTTP/1.1 only, reading the file again when it is replaced.
+Everything else about it is free.
 
 Each answer is checked against the document: status, type, required headers and body. Every
 answer the document lists must also have been seen, so neither can drift from the other. The
