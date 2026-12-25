@@ -1,6 +1,8 @@
 """Defects the 2026-12-25 bug hunt reproduced in the launcher, each pinned at the behaviour a
 caller sees."""
 
+import contextlib
+import io
 import json
 import os
 import subprocess
@@ -288,6 +290,14 @@ class LaunchTest(MockedToolsCase):
         ):
             self.assertIsNone(rc_git.snapshot("proj"))
         self.assertIn("timed out", log.call_args.args[2])
+
+    def test_a_folder_deleted_during_the_launch_is_a_failure_and_no_crash(self):
+        gone = os.path.join(rc_config.PARENT, "proj")
+        subprocess.run = RUN
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            os.rmdir(gone)
+            self.assertFalse(rc_tmux.new_session(gone, "-s", "rc-proj"))
+        self.assertIn("proj", err.getvalue())
 
     def test_a_new_project_shows_its_branch_at_once(self):
         self.responses = {"status": proc(stdout="# branch.head main\n")}

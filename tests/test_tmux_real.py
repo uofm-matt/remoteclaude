@@ -49,6 +49,18 @@ class TestRealTmux(unittest.TestCase):
             self.assertLess(time.monotonic(), deadline, "timed out")
             time.sleep(0.05)
 
+    def test_the_tmux_server_gets_none_of_the_launchers_settings(self):
+        # every later session inherits them, and an install.sh run in one takes them for
+        # what the user asked for
+        with unittest.mock.patch.dict(os.environ, {"RC_LAUNCHER_PORT": "9999"}):
+            ready = str(self.dir / "rc-alpha.ready")
+            self._start(
+                "rc-alpha", f"import time; open({ready!r}, 'w'); time.sleep(30)"
+            )
+            shown = rc_tmux.tmux("show-environment", "-g").stdout
+        self.assertIn("HOME=", shown)
+        self.assertNotIn("RC_", shown)
+
     def test_stop_delivers_two_interrupts(self):
         log = self.dir / "ints"
         self._start(

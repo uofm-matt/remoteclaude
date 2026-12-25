@@ -488,19 +488,6 @@ class Sessions(V1Case):
         self.assertEqual(got["project"]["sessions"][0]["model"], self.other)
         self.assertEqual(self.model_of("grp/named"), self.other)
 
-    def test_sessions_do_not_inherit_the_servers_ports(self):
-        # an ./install.sh run in a session would take them for the caller's own choice
-        shown = subprocess.run(
-            [self.world.tmux, "show-environment", "-g"],
-            env=self.world.env,
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout
-        self.assertIn("RC_SHARE_DIR=", shown)
-        self.assertNotIn("RC_LAUNCHER_PORT=", shown)
-        self.assertNotIn("RC_TLS_PORT=", shown)
-
     def test_a_session_outlives_its_folder_and_can_still_be_stopped(self):
         shutil.rmtree(self.world.projects / "removed")
         self.assertEqual(self.project("removed")["sessions"][0]["kind"], "launcher")

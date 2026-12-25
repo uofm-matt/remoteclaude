@@ -16,6 +16,7 @@ from unittest import mock
 
 import rc_config
 import rc_git
+import rc_http
 import rc_launcher
 import rc_sessions
 from tests._harness import TOKEN, ServerCase, env, restore_globals
@@ -170,6 +171,10 @@ class RequestBoundary(ServerCase):
         with mock.patch.object(rc_launcher.Handler, "_json", version):
             self.req("GET", "/version")
         self.assertTrue(seen[0])
+
+    def test_the_server_listens_without_asking_dns_who_it_is(self):
+        with mock.patch.object(socket, "getfqdn", side_effect=AssertionError("asked")):
+            rc_http.Server(("127.0.0.1", 0), rc_launcher.Handler).server_close()
 
     def test_the_audit_line_names_the_path_and_nothing_else(self):
         seen = []
