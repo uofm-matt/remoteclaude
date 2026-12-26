@@ -281,6 +281,9 @@ class PhoneTest {
         tap(hasText("Project folders", substring = true))
         tap(hasContentDescription("Remove ", substring = true))
         waitFor(hasContentDescription("Add ", substring = true))
+        runBlocking { app.connect(pairing).create("extra") }  // which takes the folder's name
+        tap(hasContentDescription("Add ", substring = true))
+        waitForNo(hasContentDescription("Add ", substring = true))
         tap(hasText("Done"))
         waitForNo(hasText("extra/delta"))
     }

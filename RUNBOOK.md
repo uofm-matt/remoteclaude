@@ -143,7 +143,7 @@ The app can add and remove project roots, but only the folders right inside thos
 RC_ROOT_PARENTS=~/work ./install.sh && ./install.sh --https
 ```
 
-Several go with commas. In the app: settings, Project folders. A folder's subfolders then show up
+Several go with commas or colons, so a path with either in it cannot be named. In the app: settings, Project folders. A folder's subfolders then show up
 as `<folder>/<project>`. Removing one only takes it off the list. Name a folder made for projects
 and not your home folder: listing it opens every folder in it, and macOS then asks about
 Documents and Downloads. Without the setting the app has nothing to offer.

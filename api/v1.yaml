@@ -142,7 +142,8 @@ paths:
         "409":
           description: |
             It is still running after an interrupt and a kill, or it cannot be told apart from
-            another process, which is then left alone.
+            another process, which is then left alone. Or the `external` one is the launcher's,
+            started for another project that is a link to the same folder.
           content:
             application/problem+json:
               schema: {$ref: "#/components/schemas/Problem"}
@@ -236,7 +237,7 @@ paths:
       summary: Make sure a folder is no root
       description: |
         Only takes it off the list. The folder, what is in it and any live session stay as they
-        are.
+        are. It also works while the folder is away, when `Roots.roots` leaves it out.
       parameters:
         - name: path
           in: query

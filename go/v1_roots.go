@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
+	"unicode/utf8"
 )
 
 // Roots over v1. The owner names parent folders once on the computer (RC_ROOT_PARENTS), and only
@@ -23,23 +25,35 @@ type v1RootsBody struct {
 	Offered []string `json:"offered"`
 }
 
+// realDirs is each of paths as realDir gives it now, since a disk can come and go.
+func realDirs(paths []string) []string {
+	out := make([]string, len(paths))
+	for i, p := range paths {
+		out[i] = realDir(strings.TrimSpace(p))
+	}
+	return out
+}
+
+// removable: path is in a folder v1 may change, and not named by the setting, for then taking it
+// off the list would leave it a root.
+func (s *Server) removable(path string) bool {
+	return slices.Contains(realDirs(s.cfg.RootParents), filepath.Dir(path)) &&
+		!slices.Contains(realDirs(splitPaths(os.Getenv("RC_PROJECT_ROOTS"))), path)
+}
+
 func (s *Server) v1RootsView() v1RootsBody {
 	view := v1RootsBody{Roots: []v1Root{}, Offered: []string{}}
 	current := s.extraRoots()
-	var fixed []string // named by the setting, so taking it out of the file would not remove it
-	for _, p := range splitPaths(os.Getenv("RC_PROJECT_ROOTS")) {
-		fixed = append(fixed, realDir(p))
-	}
 	for _, r := range current {
-		view.Roots = append(view.Roots, v1Root{r.path,
-			slices.Contains(s.cfg.RootParents, filepath.Dir(r.path)) && !slices.Contains(fixed, r.path)})
+		view.Roots = append(view.Roots, v1Root{r.path, s.removable(r.path)})
 	}
-	for _, parent := range s.cfg.RootParents {
+	named := s.configuredRootLabels()
+	for _, parent := range realDirs(s.cfg.RootParents) {
 		entries, _ := os.ReadDir(parent) // a parent that is away offers nothing
 		for _, e := range entries {
 			path := realDir(filepath.Join(parent, e.Name()))
-			if filepath.Dir(path) != parent || rootsMap(current)[filepath.Base(path)] == path {
-				continue // a link that leads elsewhere, or a root already
+			if filepath.Dir(path) != parent || named[strings.ToLower(filepath.Base(path))] {
+				continue // a link that leads elsewhere, or the name of a root, which may be away
 			}
 			if status, _ := s.rootProblem(path, current); status == "" && !slices.Contains(view.Offered, path) {
 				view.Offered = append(view.Offered, path)
@@ -49,10 +63,6 @@ func (s *Server) v1RootsView() v1RootsBody {
 	slices.Sort(view.Offered)
 	view.Offered = view.Offered[:min(len(view.Offered), v1MaxProjects)]
 	return view
-}
-
-func (v v1RootsBody) at(path string) int {
-	return slices.IndexFunc(v.Roots, func(r v1Root) bool { return r.Path == path })
 }
 
 func (s *Server) v1Roots(w http.ResponseWriter, r *http.Request, q url.Values) {
@@ -74,7 +84,7 @@ func (s *Server) v1AddRoot(w http.ResponseWriter, r *http.Request, q url.Values)
 		return
 	}
 	view := s.v1RootsView()
-	if view.at(path) >= 0 {
+	if slices.ContainsFunc(view.Roots, func(r v1Root) bool { return r.Path == path }) {
 		s.v1NoContent(w)
 		return
 	}
@@ -99,17 +109,16 @@ func (s *Server) v1RemoveRoot(w http.ResponseWriter, r *http.Request, q url.Valu
 		return
 	}
 	path := q.Get("path")
-	if len(q["path"]) != 1 || path == "" {
-		s.problem(w, r, 400, "path has to be given once", false)
+	if len(q["path"]) != 1 || path == "" || utf8.RuneCountInString(path) > 4096 {
+		s.problem(w, r, 400, "path has to be given once, in 1 to 4096 characters", false)
 		return
 	}
-	view := s.v1RootsView()
-	at := view.at(path)
-	if at < 0 {
+	// not only the roots shown: one that is away would be back with its folder
+	if !slices.Contains(realDirs(s.rootLines()), path) {
 		s.v1NoContent(w)
 		return
 	}
-	if !view.Roots[at].Removable {
+	if !s.removable(path) {
 		s.problem(w, r, 409, "that root is set on the computer and is removed there", false)
 		return
 	}
@@ -131,8 +140,12 @@ func (s *Server) dropRoot(path string) error {
 	if err != nil {
 		return err
 	}
-	return s.storeRoots(slices.DeleteFunc(listed, func(raw json.RawMessage) bool {
+	kept := slices.DeleteFunc(slices.Clone(listed), func(raw json.RawMessage) bool {
 		var p string
-		return json.Unmarshal(raw, &p) == nil && realDir(p) == path
-	}))
+		return json.Unmarshal(raw, &p) == nil && realDir(strings.TrimSpace(p)) == path
+	})
+	if len(kept) == len(listed) {
+		return nil
+	}
+	return s.storeRoots(kept)
 }

@@ -81,10 +81,8 @@ func loadConfig() *Config {
 		ClaudeBin:    expand(env("RC_CLAUDE_BIN", "~/.local/bin/claude")),
 		Model:        os.Getenv("RC_MODEL"),
 		Groups:       map[string]bool{},
+		RootParents:  splitPaths(os.Getenv("RC_ROOT_PARENTS")),
 		Home:         home,
-	}
-	for _, p := range splitPaths(os.Getenv("RC_ROOT_PARENTS")) {
-		c.RootParents = append(c.RootParents, realDir(p))
 	}
 	c.Port = envInt("RC_LAUNCHER_PORT", 8787)
 	c.TLSPort = envInt("RC_TLS_PORT", 8788)

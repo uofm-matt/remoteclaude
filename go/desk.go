@@ -51,6 +51,14 @@ func runTool(bin string, args ...string) string {
 	return string(out)
 }
 
+// psInC runs ps in the C locale, where a start time is always five words in one order.
+func psInC(args ...string) string {
+	cmd := exec.Command(tool("ps", "/bin/ps", "/usr/bin/ps"), args...)
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	out, _ := cmd.Output()
+	return string(out)
+}
+
 // splitWS is Python's str.split(None, n-1): at most n fields, the last keeping its inner
 // whitespace.
 func splitWS(s string, n int) []string {
@@ -143,11 +151,9 @@ func procCwds(pids []string) map[string]string {
 // remote ones), so their idea of "a claude" cannot drift apart. At most three tool calls.
 func scanClaudes() []claudeProc {
 	me := strconv.Itoa(os.Getpid())
-	ps := tool("ps", "/bin/ps", "/usr/bin/ps")
 	var pids []string
 	started := map[string]string{}
-	// lstart is five words
-	for _, ln := range strings.Split(runTool(ps, "-A", "-ww", "-o", "pid=", "-o", "ppid=", "-o", "lstart=", "-o", "comm="), "\n") {
+	for _, ln := range strings.Split(psInC("-A", "-ww", "-o", "pid=", "-o", "ppid=", "-o", "lstart=", "-o", "comm="), "\n") {
 		f := splitWS(ln, 8)
 		// ppid: our own `claude auth status` probe is not a session
 		if len(f) == 8 && f[1] != me && filepath.Base(strings.TrimSpace(f[7])) == "claude" {
@@ -159,6 +165,7 @@ func scanClaudes() []claudeProc {
 		return nil
 	}
 	remote := map[string]bool{}
+	ps := tool("ps", "/bin/ps", "/usr/bin/ps")
 	for _, ln := range strings.Split(runTool(ps, "-ww", "-o", "pid=", "-o", "command=", "-p", strings.Join(pids, ",")), "\n") {
 		if f := splitWS(ln, 2); len(f) == 2 {
 			remote[f[0]] = isRemote(f[1])
@@ -247,37 +254,40 @@ func processAlive(pid int) bool {
 	return syscall.Kill(pid, 0) != syscall.ESRCH
 }
 
-// signalSame sends sig to each process that is still the one the scan saw.
-func signalSame(procs []claudeProc, sig syscall.Signal) {
+// signalSame sends sig to each process that is still the one the scan saw, and returns those.
+// An id that changes hands between ps and the signal still gets it: macOS has no way around that.
+func signalSame(procs []claudeProc, sig syscall.Signal) []claudeProc {
 	if len(procs) == 0 {
-		return
+		return nil
 	}
 	pids := make([]string, len(procs))
 	for i, p := range procs {
 		pids[i] = strconv.Itoa(p.pid)
 	}
 	now := map[string]string{}
-	ps := tool("ps", "/bin/ps", "/usr/bin/ps")
-	for _, ln := range strings.Split(runTool(ps, "-o", "pid=", "-o", "lstart=", "-p", strings.Join(pids, ",")), "\n") {
+	for _, ln := range strings.Split(psInC("-o", "pid=", "-o", "lstart=", "-p", strings.Join(pids, ",")), "\n") {
 		if f := strings.Fields(ln); len(f) == 6 {
 			now[f[0]] = strings.Join(f[1:], " ")
 		}
 	}
+	var same []claudeProc
 	for i, p := range procs {
 		if p.started != "" && now[pids[i]] == p.started {
 			_ = syscall.Kill(p.pid, sig)
+			same = append(same, p)
 		}
 	}
+	return same
 }
 
 // killProcs: SIGTERM, wait, SIGKILL any straggler. Graceful so each claude flushes its
 // transcript and deregisters before dying, and the thread stays resumable.
 func killProcs(procs []claudeProc) {
-	signalSame(procs, syscall.SIGTERM)
+	procs = signalSame(procs, syscall.SIGTERM)
 	alive := func(p claudeProc) bool { return processAlive(p.pid) }
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) && slices.ContainsFunc(procs, alive) {
 		time.Sleep(150 * time.Millisecond)
 	}
-	signalSame(slices.DeleteFunc(slices.Clone(procs), func(p claudeProc) bool { return !alive(p) }), syscall.SIGKILL)
+	signalSame(procs, syscall.SIGKILL)
 }

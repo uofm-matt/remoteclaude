@@ -173,8 +173,8 @@ func (s *Server) configuredRootLabels() map[string]bool {
 
 var rootsMu sync.Mutex
 
-// rootProblem says why path, as realDir gives it, cannot be a root beside current: badpath or
-// collision and the reason, or two empty strings.
+// rootProblem says why path, as realDir gives it, cannot be added to current: exists, or badpath
+// or collision with the reason. It is empty when nothing is in the way.
 func (s *Server) rootProblem(path string, current []rootEntry) (string, string) {
 	if s.forbiddenRoot(path) || !dirExists(path) {
 		return "badpath", "not a usable directory (or a forbidden/overlapping location)"
@@ -189,7 +189,10 @@ func (s *Server) rootProblem(path string, current []rootEntry) (string, string) 
 	if s.cfg.Groups[label] || dirExists(filepath.Join(s.cfg.Parent, label)) {
 		return "collision", "'" + label + "' already names a group or a project"
 	}
-	if other, ok := rootsMap(current)[label]; ok && other != path {
+	if other, ok := rootsMap(current)[label]; ok {
+		if other == path {
+			return "exists", ""
+		}
 		return "collision", "'" + label + "' is already a root (" + other + ")"
 	}
 	for _, o := range current { // no nesting: it makes a dir list under two ids
@@ -210,12 +213,8 @@ func (s *Server) addRootPath(raw string) (string, string) {
 	path := realDir(raw)
 	rootsMu.Lock()
 	defer rootsMu.Unlock()
-	current := s.extraRoots()
-	if status, reason := s.rootProblem(path, current); status != "" {
+	if status, reason := s.rootProblem(path, s.extraRoots()); status != "" {
 		return status, reason
-	}
-	if rootsMap(current)[filepath.Base(path)] == path {
-		return "exists", ""
 	}
 	listed, err := s.rootsFile()
 	if err == nil {

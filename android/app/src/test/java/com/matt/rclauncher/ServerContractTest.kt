@@ -97,10 +97,12 @@ class ServerContractTest {
     }
 
     @Test fun aStopNamesTheKindItCloses() = runBlocking {
-        for (kind in listOf(StopRequest.Kind.desk, StopRequest.Kind.external)) assertFalse(server.stop("alpha", kind).changed)
+        server.launch("beta", null)
+        for (kind in listOf(StopRequest.Kind.desk, StopRequest.Kind.external)) assertFalse(server.stop("beta", kind).changed)
+        assertTrue(server.stop("beta", StopRequest.Kind.launcher).changed)
     }
 
-    @Test fun anOfferedFolderIsAddedAndRemoved() = runBlocking {
+    @Test fun anOfferedFolderIsAddedAndRemoved() = runBlocking<Unit> {
         val path = server.roots().offered.single()
         server.addRoot(path)
         assertTrue(server.roots().roots.single { it.path == path }.removable)
