@@ -96,6 +96,22 @@ class ServerContractTest {
         assertFalse(server.stop("beta", StopRequest.Kind.launcher).changed)
     }
 
+    @Test fun aStopNamesTheKindItCloses() = runBlocking {
+        server.launch("beta", null)
+        for (kind in listOf(StopRequest.Kind.desk, StopRequest.Kind.external)) assertFalse(server.stop("beta", kind).changed)
+        assertTrue(server.stop("beta", StopRequest.Kind.launcher).changed)
+    }
+
+    @Test fun anOfferedFolderIsAddedAndRemoved() = runBlocking<Unit> {
+        val path = server.roots().offered.single()
+        server.addRoot(path)
+        assertTrue(server.roots().roots.single { it.path == path }.removable)
+        assertNotNull(project("extra/delta"))
+        server.removeRoot(path)
+        assertEquals(listOf(path), server.roots().offered)
+        refused(409) { server.addRoot("/etc") }
+    }
+
     @Test fun refusalsKeepTheirStatusAndReason() {
         assertEquals("no such project", refused(404) { server.launch("nowhere", null) }.message)
         refused(400) { server.launch("alpha", "no-such-model") }

@@ -105,11 +105,15 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(self._launcher_env()["RC_PROJECT_GROUPS"], "work,hobby")
 
     def test_a_rerun_keeps_what_the_last_install_set(self):
-        self._run("install.sh", RC_RESUME="fork", RC_SPAWN="worktree")
+        given = {
+            "RC_RESUME": "fork",
+            "RC_SPAWN": "worktree",
+            "RC_ROOT_PARENTS": "/a,/b",
+        }
+        self._run("install.sh", **given)
         done = self._run("install.sh")
         self.assertEqual(done.returncode, 0, done.stderr)
-        env = self._launcher_env()
-        self.assertEqual((env["RC_RESUME"], env["RC_SPAWN"]), ("fork", "worktree"))
+        self.assertLessEqual(given.items(), self._launcher_env().items())
         self._run("install.sh", RC_RESUME="off")  # an explicit value still wins
         self.assertEqual(self._launcher_env()["RC_RESUME"], "off")
 

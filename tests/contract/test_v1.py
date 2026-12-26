@@ -261,6 +261,7 @@ class Access(V1Case):
             ("PUT", "/launch"),
             ("GET", "/stop"),
             ("DELETE", "/projects"),
+            ("PUT", "/roots"),
             ("GET", "/settings"),
             ("POST", "/settings"),
             ("POST", "/status"),
@@ -308,6 +309,9 @@ class Access(V1Case):
             ("POST", "/stop", dumps({"project": "alpha", "kind": "launcher"})),
             ("POST", "/projects", dumps({"name": "extra"})),
             ("PUT", "/settings", dumps({"fork": False})),
+            ("GET", "/roots", None),
+            ("POST", "/roots", dumps({"path": "/x"})),
+            ("DELETE", "/roots", None),
             ("GET", "/folder", None),
             ("GET", "/file", None),
             ("DELETE", "/file", None),
@@ -315,7 +319,7 @@ class Access(V1Case):
             ("PUT", "/upload", b"x"),
         ):
             query = {"bogus": "1"}
-            if path in ("/file", "/upload"):
+            if path in ("/file", "/upload") or (method, path) == ("DELETE", "/roots"):
                 query |= {"path": "hello.txt"}
             if path == "/upload":
                 query |= {"size_bytes": "1", "key": "k"}
@@ -587,16 +591,16 @@ class Sessions(V1Case):
         w.project("stopme")
         self.post("/launch", {"project": "stopme"})
         self.problem(self.post("/stop", {"project": "stopme"}), 400)
-        self.problem(self.post("/stop", {"project": "stopme", "kind": "external"}), 400)
         self.problem(self.post("/stop", {"project": "stopme", "kind": "all"}), 400)
         self.problem(self.post("/stop", {"project": "stopme", "kind": None}), 400)
         self.problem(
             self.post("/stop", {"project": "stopme", "kind": "launcher", "x": 1}), 400
         )
         self.assertEqual(len(self.project("stopme")["sessions"]), 1)
-        got = self.post("/stop", {"project": "stopme", "kind": "desk"}).json
-        self.assertFalse(got["changed"])
-        self.assertEqual(got["project"]["sessions"][0]["kind"], "launcher")
+        for other in ("desk", "external"):  # the launcher's own is a remote one too
+            got = self.post("/stop", {"project": "stopme", "kind": other}).json
+            self.assertFalse(got["changed"])
+            self.assertEqual(got["project"]["sessions"][0]["kind"], "launcher")
         got = self.post("/stop", {"project": "stopme", "kind": "launcher"}).json
         self.assertTrue(got["changed"])
         self.assertEqual(got["project"], {"id": "stopme", "sessions": []})
@@ -604,13 +608,18 @@ class Sessions(V1Case):
         self.assertFalse(got["changed"])
         self.assertEqual(self.project("stopme")["sessions"], [])
 
-    def test_external_sessions_cannot_be_stopped_and_launcher_stop_leaves_them(self):
-        got = self.post("/stop", {"project": "ext", "kind": "launcher"}).json
+    def test_only_a_stop_that_says_external_closes_an_external_session(self):
+        for other in ("launcher", "desk"):
+            got = self.post("/stop", {"project": "ext", "kind": other}).json
+            self.assertFalse(got["changed"])
+            self.assertEqual(got["project"]["sessions"][0]["kind"], "external")
+        self.assertIsNone(self.ext.poll())
+        got = self.post("/stop", {"project": "ext", "kind": "external"}).json
+        self.assertTrue(got["changed"])
+        self.assertEqual(got["project"]["sessions"], [])
+        self.ext.wait(5)
+        got = self.post("/stop", {"project": "ext", "kind": "external"}).json
         self.assertFalse(got["changed"])
-        self.assertEqual(got["project"]["sessions"][0]["kind"], "external")
-        self.assertIsNone(self.ext.poll())
-        self.problem(self.post("/stop", {"project": "ext", "kind": "external"}), 400)
-        self.assertIsNone(self.ext.poll())
 
     def test_only_a_stop_that_says_desk_closes_a_desk_session(self):
         got = self.post("/stop", {"project": "deskside", "kind": "launcher"}).json
@@ -705,6 +714,107 @@ class Projects(V1Case):
         self.assertTrue((self.world.projects / name).is_dir())
 
 
+class Roots(V1Case):
+    """The world lets v1 touch the folders in `more`, and nothing else."""
+
+    @classmethod
+    def populate(cls):
+        w = cls.world
+        w.project("taken")
+        for name in ("b", "a/one", "taken", "grp", ".hidden", "bad name"):
+            (w.more / name).mkdir(parents=True)
+        (w.more / "file").touch()
+        outside = w.root / "outside"
+        outside.mkdir()
+        (w.more / "way-out").symlink_to(outside)
+
+    def tearDown(self):
+        (self.world.config / "roots.json").unlink(missing_ok=True)
+
+    def roots(self) -> dict:
+        return self.client.get("/roots").json
+
+    def add(self, path: object) -> spec.Reply:
+        return self.post("/roots", {"path": str(path)})
+
+    def remove(self, path: object) -> spec.Reply:
+        return self.client.call("DELETE", "/roots", path=str(path))
+
+    def test_only_folders_that_can_be_a_root_are_offered(self):
+        more = self.world.more
+        offered = [str(more / "a"), str(more / "b")]
+        self.assertEqual(self.roots(), {"roots": [], "offered": offered})
+
+    def test_a_root_is_added_once_and_removed_and_its_folder_stays(self):
+        a, b = self.world.more / "a", self.world.more / "b"
+        for _ in range(2):
+            self.assertEqual(self.add(a).status, 204)
+            added = {
+                "roots": [{"path": str(a), "removable": True}],
+                "offered": [str(b)],
+            }
+            self.assertEqual(self.roots(), added)
+            self.assertIsNotNone(self.project("a/one"))
+        for _ in range(2):
+            self.assertEqual(self.remove(a).status, 204)
+            self.assertEqual(self.roots()["roots"], [])
+            self.assertIsNone(self.project("a/one"))
+        self.assertTrue((a / "one").is_dir())
+
+    def test_a_path_that_was_not_offered_gets_one_answer_whatever_is_there(self):
+        w = self.world
+        said = set()
+        for path in (
+            w.root / "outside",
+            w.more / "way-out",
+            w.more / "nowhere",
+            w.more / "a" / "one",
+            w.more / "taken",
+            w.more,
+            w.projects,
+            "/etc",
+            "a",
+            f"{w.more}/./a",
+            f"{w.more}/a/",
+        ):
+            with self.subTest(path=path):
+                reply = self.add(path)
+                self.problem(reply, 409)
+                said.add(reply.body)
+        self.assertEqual(len(said), 1)
+        self.assertFalse((w.config / "roots.json").exists())
+
+    def test_a_root_set_on_the_computer_is_shown_and_stays(self):
+        outside = self.world.root / "outside"
+        self.world.config.joinpath("roots.json").write_text(json.dumps([str(outside)]))
+        shown = [{"path": str(outside), "removable": False}]
+        self.assertEqual(self.roots()["roots"], shown)
+        self.assertEqual(self.add(outside).status, 204)
+        self.problem(self.remove(outside), 409)
+        self.assertEqual(self.roots()["roots"], shown)
+
+    def test_removing_one_leaves_what_else_the_file_names(self):
+        w = self.world
+        listed = [str(w.root / "outside"), str(w.more / "b"), "/mnt/away", 7]
+        w.config.joinpath("roots.json").write_text(json.dumps(listed))
+        self.assertEqual(self.remove(w.more / "b").status, 204)
+        left = json.loads(w.config.joinpath("roots.json").read_text())
+        self.assertEqual(left, [listed[0], "/mnt/away", 7])
+
+    def test_what_does_not_fit_is_a_400(self):
+        for body in (
+            {},
+            {"path": ""},
+            {"path": None},
+            {"path": 1},
+            {"path": "x" * 4097},
+        ):
+            with self.subTest(body=str(body)[:40]):
+                self.problem(self.post("/roots", body), 400)
+        self.problem(self.client.call("DELETE", "/roots"), 400)
+        self.problem(self.client.call("DELETE", "/roots", path=""), 400)
+
+
 class Unwritable(V1Case):
     @NOT_ROOT
     def test_a_disk_that_refuses_is_a_507(self):
@@ -713,9 +823,17 @@ class Unwritable(V1Case):
         w.projects.chmod(0o555)
         self.addCleanup(w.projects.chmod, 0o755)
         self.problem(self.post("/projects", {"name": "nope"}), 507)
+        for name in ("in", "out"):
+            (w.more / name).mkdir()
+        (w.config / "roots.json").write_text(json.dumps([str(w.more / "in")]))
         w.config.chmod(0o555)
         self.addCleanup(w.config.chmod, 0o755)
         self.problem(self.put("/settings", {"fork": True}), 507)
+        self.problem(self.post("/roots", {"path": str(w.more / "out")}), 507)
+        self.problem(self.client.call("DELETE", "/roots", path=str(w.more / "in")), 507)
+        self.assertEqual(
+            self.client.get("/roots").json["offered"], [str(w.more / "out")]
+        )
         self.assertEqual(self.status()["settings"], before)
         w.share.joinpath("locked").mkdir()
         w.share.joinpath("locked").chmod(0o555)

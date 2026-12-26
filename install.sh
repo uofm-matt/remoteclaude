@@ -42,6 +42,7 @@ SPAWN="$(keep RC_SPAWN RC_SPAWN "" same-dir)"         # same-dir | worktree | se
 # not GROUPS: that is a read-only bash array of the user's group ids
 PROJECT_GROUPS="$(keep RC_PROJECT_GROUPS RC_PROJECT_GROUPS "" "")"  # category dirs to descend one level into
 ROOTS="$(keep RC_PROJECT_ROOTS RC_PROJECT_ROOTS "" "")"             # additional project roots, comma/colon-separated
+ROOT_PARENTS="$(keep RC_ROOT_PARENTS RC_ROOT_PARENTS "" "")"        # the app may add and remove the folders in these as roots
 SNAPSHOT="$(keep RC_SNAPSHOT RC_SNAPSHOT "" "")"                    # 1 = git-checkpoint the tree before each remote turn
 # installs before 2026-12-16 wrote bash's GROUPS (one of the user's gids) here; it never meant anything
 [ -n "${RC_PROJECT_GROUPS+x}" ] || case " $(id -G) " in *" $PROJECT_GROUPS "*) PROJECT_GROUPS="" ;; esac
@@ -131,7 +132,7 @@ case "$NOTIFY_URL" in ""|http://?*|https://?*) ;; *) echo "!! RC_NOTIFY_URL is $
 case "$PORT" in ""|*[!0-9]*|??????*) PORT_OK="" ;; *) [ "$PORT" -ge 1 ] && [ "$PORT" -le 65535 ] && PORT_OK=1 || PORT_OK="" ;; esac
 [ -n "$PORT_OK" ] || { echo "!! RC_LAUNCHER_PORT has to be a number from 1 to 65535"; exit 1; }
 PORT=$((10#$PORT))  # 08789 is 8789 too
-case "$PROJECTS_PARENT$SHARE_DIR$RESUME$SPAWN$PROJECT_GROUPS$ROOTS$SNAPSHOT$CLAUDE_BIN$TMUX_BIN$NOTIFY_URL$MODEL" in
+case "$PROJECTS_PARENT$SHARE_DIR$RESUME$SPAWN$PROJECT_GROUPS$ROOTS$ROOT_PARENTS$SNAPSHOT$CLAUDE_BIN$TMUX_BIN$NOTIFY_URL$MODEL" in
   *$'\n'*) echo "!! every RC_* setting has to be one line"; exit 1 ;;  # the rest would be lines of the unit file
 esac
 if [ -f "$HOME/Library/LaunchAgents/com.matt.rc-https.plist" ]; then
@@ -201,6 +202,7 @@ install_launchd() {
     <key>RC_SPAWN</key><string>$(x "$SPAWN")</string>
     <key>RC_PROJECT_GROUPS</key><string>$(x "$PROJECT_GROUPS")</string>
     <key>RC_PROJECT_ROOTS</key><string>$(x "$ROOTS")</string>
+    <key>RC_ROOT_PARENTS</key><string>$(x "$ROOT_PARENTS")</string>
     <key>RC_SNAPSHOT</key><string>$(x "$SNAPSHOT")</string>
     ${MODEL_SET:+<key>RC_MODEL</key><string>$(x "$MODEL")</string>}
   </dict>
@@ -260,6 +262,7 @@ Environment=$(q "RC_RESUME=$RESUME")
 Environment=$(q "RC_SPAWN=$SPAWN")
 Environment=$(q "RC_PROJECT_GROUPS=$PROJECT_GROUPS")
 Environment=$(q "RC_PROJECT_ROOTS=$ROOTS")
+Environment=$(q "RC_ROOT_PARENTS=$ROOT_PARENTS")
 Environment=$(q "RC_SNAPSHOT=$SNAPSHOT")
 ${MODEL_SET:+Environment=$(q "RC_MODEL=$MODEL")}
 Restart=always

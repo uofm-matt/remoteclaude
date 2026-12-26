@@ -16,8 +16,8 @@ import (
 // never a cookie or a query value) and its own answers: 2xx means it is as asked, anything else
 // is a Problem with a detail.
 // This file owns the router, the token check and the helpers every handler shares; the
-// handlers are in v1_launcher.go (status, launch, stop, projects, settings) and v1_files.go
-// (folder, file, upload).
+// handlers are in v1_status.go, v1_launcher.go (launch, stop, projects, settings), v1_roots.go,
+// v1_files.go (folder, file) and v1_upload.go.
 
 const v1Prefix = "/api/v1"
 
@@ -34,6 +34,9 @@ var v1Routes = map[string]v1Handler{
 	"POST /stop":     (*Server).v1Stop,
 	"POST /projects": (*Server).v1CreateProject,
 	"PUT /settings":  (*Server).v1PutSettings,
+	"GET /roots":     (*Server).v1Roots,
+	"POST /roots":    (*Server).v1AddRoot,
+	"DELETE /roots":  (*Server).v1RemoveRoot,
 	"GET /folder":    (*Server).v1Folder,
 	"GET /file":      (*Server).v1Download,
 	"DELETE /file":   (*Server).v1Delete,

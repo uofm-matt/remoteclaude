@@ -101,6 +101,18 @@ func (s *Server) runningSessions() map[string]bool {
 	return out
 }
 
+// launcherTTYs: the terminals of the launcher's sessions, as ps names them.
+func (s *Server) launcherTTYs() map[string]bool {
+	out := map[string]bool{}
+	for _, line := range strings.Split(s.tmux("list-panes", "-a", "-F", "#{pane_tty} #{session_name}").out, "\n") {
+		tty, sess, _ := strings.Cut(line, " ")
+		if _, ok := sessionProject(sess); ok {
+			out[strings.TrimPrefix(tty, "/dev/")] = true
+		}
+	}
+	return out
+}
+
 // gracefulStop closes sess and reports whether it is actually gone. Ctrl-C twice, close
 // together: claude's TUI answers one with "Press Ctrl-C again to exit" and stays up, while two
 // 0.4 s apart exit it, and a clean exit lets it deregister from the relay (a kill-session

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -101,15 +102,21 @@ func (s *Server) forbiddenRoot(path string) bool {
 	return overlaps(path, s.cfg.Parent) || overlaps(path, s.cfg.Share)
 }
 
-// rootLines: raw root paths from RC_PROJECT_ROOTS (comma or colon separated), then the JSON
-// file. A malformed or absent file contributes nothing.
-func (s *Server) rootLines() []string {
+// splitPaths reads a setting that holds paths, comma or colon separated.
+func splitPaths(setting string) []string {
 	var out []string
-	for _, p := range strings.FieldsFunc(os.Getenv("RC_PROJECT_ROOTS"), func(r rune) bool { return r == ',' || r == ':' }) {
-		if strings.TrimSpace(p) != "" {
+	for _, p := range strings.FieldsFunc(setting, func(r rune) bool { return r == ',' || r == ':' }) {
+		if p = strings.TrimSpace(p); p != "" {
 			out = append(out, p)
 		}
 	}
+	return out
+}
+
+// rootLines: raw root paths from RC_PROJECT_ROOTS, then the JSON file. A malformed or absent
+// file contributes nothing.
+func (s *Server) rootLines() []string {
+	out := splitPaths(os.Getenv("RC_PROJECT_ROOTS"))
 	b, err := os.ReadFile(s.cfg.RootsFile)
 	if err != nil {
 		return out
@@ -166,14 +173,9 @@ func (s *Server) configuredRootLabels() map[string]bool {
 
 var rootsMu sync.Mutex
 
-// addRoot validates a candidate root and appends it to the roots file atomically. The result
-// is (status, reason): added, exists, badpath, collision or failed.
-func (s *Server) addRootPath(raw string) (string, string) {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return "badpath", "empty path"
-	}
-	path := realDir(raw)
+// rootProblem says why path, as realDir gives it, cannot be added to current: exists, or badpath
+// or collision with the reason. It is empty when nothing is in the way.
+func (s *Server) rootProblem(path string, current []rootEntry) (string, string) {
 	if s.forbiddenRoot(path) || !dirExists(path) {
 		return "badpath", "not a usable directory (or a forbidden/overlapping location)"
 	}
@@ -187,42 +189,74 @@ func (s *Server) addRootPath(raw string) (string, string) {
 	if s.cfg.Groups[label] || dirExists(filepath.Join(s.cfg.Parent, label)) {
 		return "collision", "'" + label + "' already names a group or a project"
 	}
-	rootsMu.Lock()
-	defer rootsMu.Unlock()
-	current := s.extraRoots()
-	byLabel := rootsMap(current)
-	if byLabel[label] == path {
-		return "exists", ""
-	}
-	if other, ok := byLabel[label]; ok {
+	if other, ok := rootsMap(current)[label]; ok {
+		if other == path {
+			return "exists", ""
+		}
 		return "collision", "'" + label + "' is already a root (" + other + ")"
 	}
 	for _, o := range current { // no nesting: it makes a dir list under two ids
-		if path == o.path || strings.HasPrefix(path, o.path+"/") || strings.HasPrefix(o.path, path+"/") {
+		if strings.HasPrefix(path, o.path+"/") || strings.HasPrefix(o.path, path+"/") {
 			return "collision", "overlaps an existing root (" + o.path + ")"
 		}
 	}
-	var existing []json.RawMessage
-	b, err := os.ReadFile(s.cfg.RootsFile)
-	if err == nil && len(bytes.TrimSpace(b)) > 0 {
-		if err = json.Unmarshal(b, &existing); err == nil && existing == nil {
-			err = errors.New("null") // which unmarshals into a slice without a word
-		}
+	return "", ""
+}
+
+// addRootPath validates a candidate root and appends it to the roots file atomically. The
+// result is (status, reason): added, exists, badpath, collision or failed.
+func (s *Server) addRootPath(raw string) (string, string) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "badpath", "empty path"
 	}
-	if err != nil && !errors.Is(err, fs.ErrNotExist) { // writing over it would lose the roots it names
-		return "failed", s.cfg.RootsFile + " does not read as a list of folders: " + err.Error()
+	path := realDir(raw)
+	rootsMu.Lock()
+	defer rootsMu.Unlock()
+	if status, reason := s.rootProblem(path, s.extraRoots()); status != "" {
+		return status, reason
 	}
-	pb, _ := json.Marshal(path)
-	existing = append(existing, pb)
-	var buf bytes.Buffer
-	enc := json.NewEncoder(&buf)
-	enc.SetEscapeHTML(false)
-	_ = enc.Encode(existing)
-	// a linked file stays a link
-	if err := writeAtomic(realpathFull(s.cfg.RootsFile), "roots.", bytes.TrimRight(buf.Bytes(), "\n")); err != nil {
+	listed, err := s.rootsFile()
+	if err == nil {
+		err = s.storeRoots(append(listed, jsonText(path)))
+	}
+	if err != nil {
 		return "failed", err.Error()
 	}
 	return "added", ""
+}
+
+// rootsFile is the list in the roots file, whatever its entries are. An error means it must not
+// be written over, which would lose the roots it names.
+func (s *Server) rootsFile() ([]json.RawMessage, error) {
+	var listed []json.RawMessage
+	b, err := os.ReadFile(s.cfg.RootsFile)
+	if errors.Is(err, fs.ErrNotExist) || err == nil && len(bytes.TrimSpace(b)) == 0 {
+		return nil, nil
+	}
+	if err == nil {
+		if err = json.Unmarshal(b, &listed); err == nil && listed == nil {
+			err = errors.New("null") // which unmarshals into a slice without a word
+		}
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%s does not read as a list of folders: %w", s.cfg.RootsFile, err)
+	}
+	return listed, nil
+}
+
+func (s *Server) storeRoots(listed []json.RawMessage) error {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(listed)
+	// a linked file stays a link
+	return writeAtomic(realpathFull(s.cfg.RootsFile), "roots.", bytes.TrimRight(buf.Bytes(), "\n"))
+}
+
+func jsonText(s string) json.RawMessage {
+	b, _ := json.Marshal(s)
+	return b
 }
 
 // writeAtomic replaces path with data through a unique temp file in the same directory
