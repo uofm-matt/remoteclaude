@@ -138,7 +138,7 @@ which Google's page says "may be the case". The nonce has to come back unchanged
 
 0. **One real sign-in first.** Make the Google project and both clients, build a throwaway APK from
    a branch, and look at `iss`, `aud`, `azp`, `nonce`, `email_verified` and `sub`. Stop here if they
-   are not as above. CI has to print the APK's signing SHA-1 for this, since Google asks for it.
+   are not as above. Google asks for the APK's signing SHA-1, which `apksigner verify --print-certs` prints.
 1. **Server.** End dates; the file lock; the three calls; `Status.token_expires_at`; `rcgo google
    set`. The contract suite signs with a test key, which the server takes only on a loopback
    address. Its own device entries are dated 2026-01-01 and need today's date.
