@@ -101,12 +101,18 @@ internal class LauncherViewModel(application: Application) : AndroidViewModel(ap
     private fun changeRoots(change: suspend (Server) -> Unit) = act(ROOTS, "asking\u2026") { server ->
         try {
             change(server)
-        } finally {  // after a refusal too, for then the list was out of date
-            val roots = server.roots()
-            if (server === app.server.value) current.update { it.copy(roots = roots) }
-            shown = asked
-            refresh()  // the projects in them come and go too
+        } catch (e: ServerProblem) {
+            if (e.status != null) showRoots(server)  // a refusal: the list was out of date
+            throw e
         }
+        showRoots(server)
+    }
+
+    private suspend fun showRoots(server: Server) {
+        val roots = server.roots()
+        if (server === app.server.value) current.update { it.copy(roots = roots) }
+        shown = asked
+        refresh()  // the projects in them come and go too
     }
 
     private suspend fun start(server: Server, project: String) {

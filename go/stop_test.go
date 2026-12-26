@@ -154,8 +154,16 @@ func TestAnExternalStopSparesTheLaunchersOwnUnderAnotherName(t *testing.T) {
 	}
 	wantCode(t, w.do("POST", "/roots", `{"path":"`+more+`/a"}`), 204)
 	w.launcherLike("foo")
-	wantCode(t, w.do("POST", "/stop", `{"project":"a/foo","kind":"external"}`), 409)
-	if !w.s.hasSession("rc-foo") {
-		t.Error("it was closed")
+	stop := func() {
+		t.Helper()
+		wantCode(t, w.do("POST", "/stop", `{"project":"a/foo","kind":"external"}`), 409)
+		if !w.s.hasSession("rc-foo") {
+			t.Fatal("it was closed")
+		}
 	}
+	stop()
+	if err := os.Remove(filepath.Join(w.root, "projects", "foo")); err != nil { // it runs on in its folder
+		t.Fatal(err)
+	}
+	stop()
 }

@@ -44,6 +44,22 @@ func TestARootIsRemovedWhileItsFolderIsAway(t *testing.T) {
 	}
 }
 
+func TestARootIsRemovedWhileItsLinkedParentIsAway(t *testing.T) {
+	w, more := rootsWorld(t, "a/one")
+	link := w.root + "/link"
+	if err := os.Symlink(more, link); err != nil {
+		t.Fatal(err)
+	}
+	w.s.cfg.RootParents = []string{link}
+	wantCode(t, w.do("POST", "/roots", `{"path":"`+more+`/a"}`), 204)
+	w.rename(more, w.root+"/unplugged")
+	wantCode(t, w.removeRoot(more+"/a"), 204)
+	w.rename(w.root+"/unplugged", more)
+	if now := w.s.v1RootsView(); len(now.Roots) != 0 {
+		t.Error("it is a root again:", now.Roots)
+	}
+}
+
 func TestARootWrittenByHandWithASpaceIsRemoved(t *testing.T) {
 	w, more := rootsWorld(t, "a/one")
 	w.write("config/roots.json", `["`+more+`/a "]`, 0o644)
@@ -61,6 +77,10 @@ func TestARootNamedInTheSettingIsNotRemoved(t *testing.T) {
 		t.Error("it is shown as removable, or not at all:", now.Roots)
 	}
 	wantCode(t, w.removeRoot(more+"/a"), 409)
+	if err := os.Symlink(more, w.root+"/link"); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("RC_PROJECT_ROOTS", w.root+"/link/a")
 	w.rename(more+"/a", w.root+"/unplugged")
 	wantCode(t, w.removeRoot(more+"/a"), 409)
 }

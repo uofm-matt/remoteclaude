@@ -101,6 +101,19 @@ func (s *Server) runningSessions() map[string]bool {
 	return out
 }
 
+// launcherPanes: the pid of what each launcher session runs, which is claude or the shell that
+// started it.
+func (s *Server) launcherPanes() map[string]bool {
+	out := map[string]bool{}
+	for _, line := range strings.Split(s.tmux("list-panes", "-a", "-F", "#{pane_pid} #{session_name}").out, "\n") {
+		pid, sess, _ := strings.Cut(line, " ")
+		if _, ok := sessionProject(sess); ok {
+			out[pid] = true
+		}
+	}
+	return out
+}
+
 // gracefulStop closes sess and reports whether it is actually gone. Ctrl-C twice, close
 // together: claude's TUI answers one with "Press Ctrl-C again to exit" and stays up, while two
 // 0.4 s apart exit it, and a clean exit lets it deregister from the relay (a kill-session
