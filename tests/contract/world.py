@@ -25,8 +25,11 @@ import sys
 import tempfile
 import threading
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Self
+
+from tests.contract.google import FakeGoogle
 
 REPO = Path(__file__).resolve().parents[2]
 TOKEN = "contract-token-0123456789"
@@ -110,6 +113,7 @@ class World(contextlib.ExitStack):
         self.device_file = self.config / "devices.json"
         self.set_devices(DEVICE_TOKEN, OTHER_DEVICE_TOKEN)
         self.set_certificate()
+        self.google = self.enter_context(FakeGoogle(self.root))
         (self.root / "auth.json").write_text(self._login)
         claude = self.root / "claude.sh"
         claude.write_text(FAKE_CLAUDE)
@@ -130,6 +134,7 @@ class World(contextlib.ExitStack):
             "RC_LAUNCHER_TOKEN_FILE": str(self.config / "token"),
             "RC_DEVICE_TOKENS_FILE": str(self.device_file),
             "RC_TLS_DIR": str(self.tls),
+            "RC_GOOGLE_KEYS_URL": self.google.url,
             "RC_LAUNCHER_ROOTS_FILE": str(self.config / "roots.json"),
             "RC_LAUNCHER_SETTINGS_FILE": str(self.config / "settings.json"),
             "RC_PROJECTS_PARENT": str(self.projects),
@@ -149,7 +154,7 @@ class World(contextlib.ExitStack):
                 "id": f"dev{n}",
                 "name": f"contract {n}",
                 "sha256": hashlib.sha256(token.encode()).hexdigest(),
-                "created": "2026-01-01T00:00:00Z",
+                "created": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
             }
             for n, token in enumerate(tokens)
         ]

@@ -243,6 +243,8 @@ type v1StatusBody struct {
 	Models       []v1Model   `json:"models"`
 	DefaultModel string      `json:"default_model"`
 	Projects     []v1Project `json:"projects"`
+	// of the token that asks, in UTC
+	TokenExpiresAt string `json:"token_expires_at"`
 }
 
 type v1Settings struct {
@@ -269,7 +271,8 @@ func (s *Server) v1Status(w http.ResponseWriter, r *http.Request, q url.Values) 
 	ids, ok := within(deadline, s.projects)
 	ids, _ = v1Last.ids.keep(ids, ok)
 	sort.Strings(ids)
-	body := v1StatusBody{API: 1, Host: hostName(), Build: s.version(), Settings: s.v1StoredSettings()}
+	body := v1StatusBody{API: 1, Host: hostName(), Build: s.version(), Settings: s.v1StoredSettings(),
+		TokenExpiresAt: s.tokenEnd(bearer(r)).UTC().Format(time.RFC3339)}
 	if body.Build == "" {
 		body.Build = "unknown"
 	}

@@ -63,7 +63,7 @@ func newV1World(t *testing.T) *v1World {
 	tmuxPath.bin = filepath.Join(root, "tmux")
 	sum := sha256.Sum256([]byte(v1TestToken))
 	if err := saveDevices(filepath.Join(root, "config", "devices.json"),
-		deviceFile{Devices: []device{{ID: "t", Name: "t", SHA256: hex.EncodeToString(sum[:])}}}); err != nil {
+		deviceFile{Devices: []device{{ID: "t", Name: "t", SHA256: hex.EncodeToString(sum[:]), Created: time.Now().UTC().Format(time.RFC3339)}}}); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("RC_MODEL", "")

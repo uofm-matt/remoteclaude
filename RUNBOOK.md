@@ -128,7 +128,8 @@ It builds the Go server into `~/.local/bin/rcgo` and runs it beside the launcher
 running untouched on 8787. The first run stops and prints the `rcgo cert` command to make the
 certificate; run that, then this again. The app trusts the certificate only if its build had the
 CA (`android/README.md`). Pair a phone with `~/.local/bin/rcgo token new <name>`, which prints a
-device token once. `rcgo token list` and `rcgo token revoke` need no restart.
+device token once. `rcgo token list` and `rcgo token revoke` need no restart. A token ends 90 days
+after it was made, and the list says when.
 
 - Run it again after a change in `go/`, and after re-running `install.sh` with new settings: the
   service holds a copy of the launcher's. `--reload` restarts the launcher only.
@@ -141,6 +142,34 @@ device token once. `rcgo token list` and `rcgo token revoke` need no restart.
 - To stop using it: `launchctl bootout gui/$(id -u)/com.matt.rc-https`, delete its plist from
   `~/Library/LaunchAgents`. The app has nothing to talk to then. `./uninstall.sh` unloads it with
   the rest and leaves `~/.local/bin/rcgo`.
+
+### Signing a phone in with Google
+
+The server can do it. The app has no button for it yet, so pasting a token is the only way in today.
+
+Google needs a project of type Personal with a Web client and an Android client (`api/login.md`,
+"Building it"). Then, on the computer:
+
+```sh
+~/.local/bin/rcgo google set --web <id> --android <id> --email <you>@gmail.com --home 192.0.2.0/24 --not-home 192.0.2.1
+```
+
+`--home` is where a phone may sign in. `--not-home` takes addresses out of it: the router, when it
+stands in for VPN devices, and any machine that is on the network but not in the house. Nothing in
+the file is a secret, and no restart is needed. The first sign-in from that address fixes the
+account. Deleting `~/.config/rc-launcher/google.json` turns it off, and paired phones keep working.
+
+### A lost phone
+
+A token starts sessions, and a session can do what you can, so whoever has the phone may have left
+another way in.
+
+1. `~/.local/bin/rcgo token list`, then `~/.local/bin/rcgo token revoke <id>`. Revoke any other
+   token you do not know as well.
+2. Sign the phone out in your Google account.
+3. Close every session.
+4. Look for what you did not put there: `~/.ssh/authorized_keys`, `~/Library/LaunchAgents`,
+   `crontab -l`, `~/.zshrc`, and the hooks in `~/.claude/settings.json`.
 
 ### More project folders from the phone
 
