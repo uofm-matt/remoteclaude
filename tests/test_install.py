@@ -139,6 +139,8 @@ class InstallTest(unittest.TestCase):
             done = self._run("install.sh", **given)
             self.assertEqual(self._launcher_env()["RC_LAUNCHER_BIND"], "0.0.0.0")
             self.assertNotIn("http://localhost", done.stdout)
+        done = self._run("install.sh", RC_LAUNCHER_BIND="10.9.8.7")
+        self.assertIn("http://10.9.8.7:8787/?token=", done.stdout)
         done = self._run("install.sh", RC_LAUNCHER_BIND="")
         self.assertIn("http://localhost:8787/?token=", done.stdout)
 
@@ -431,6 +433,20 @@ exec "{sys.executable}" "$@"
         self._run("uninstall.sh")
         self.assertFalse((self.home / HTTPS_PLIST).exists())
         self.assertRegex(self.calls.read_text(), r"bootout gui/\d+/com.matt.rc-https")
+
+    @unittest.skipUnless(DARWIN, "launchd plists")
+    def test_https_keeps_the_address_it_was_given(self):
+        self._https_ready()
+        for given in ({"RC_TLS_BIND": "127.0.0.1"}, {}):
+            done = self._run("install.sh", "--https", **given)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            service = plistlib.loads((self.home / HTTPS_PLIST).read_bytes())
+            self.assertEqual(
+                service["EnvironmentVariables"]["RC_TLS_BIND"], "127.0.0.1"
+            )
+        self._run("install.sh", "--https", RC_TLS_BIND="")
+        service = plistlib.loads((self.home / HTTPS_PLIST).read_bytes())
+        self.assertNotIn("RC_TLS_BIND", service["EnvironmentVariables"])
 
     @unittest.skipUnless(DARWIN, "launchd plists")
     def test_https_tries_again_while_the_old_service_is_still_leaving(self):

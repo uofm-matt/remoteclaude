@@ -101,12 +101,12 @@ if [ "${1:-}" = "--https" ]; then
   mv "$RCGO.new" "$RCGO"
   # without a certificate the server runs on plain HTTP only, and with a bad one not at all
   openssl x509 -noout -checkend 0 -in "$TLS/server.pem" >/dev/null 2>&1 || { echo "!! no valid certificate: run '$RCGO cert <lan-ip> <name>.local', then this again"; exit 1; }
-  "$PY" - "$AGENTS" "$RCGO" <<'EOF'
+  "$PY" - "$AGENTS" "$RCGO" "$(keep RC_TLS_BIND RC_TLS_BIND https "")" <<'EOF'
 import plistlib
 import sys
 from pathlib import Path
 
-agents, rcgo = Path(sys.argv[1]), sys.argv[2]
+agents, rcgo, tls_bind = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
 service = plistlib.loads((agents / "com.matt.rc-launcher.plist").read_bytes())
 logs = Path(service["StandardOutPath"]).parent
 service |= {
@@ -117,6 +117,8 @@ service |= {
 }
 # the server always opens a plain port too, and the launcher has 8787
 service["EnvironmentVariables"] |= {"RC_LAUNCHER_PORT": "8789", "RC_TLS_PORT": "8788"}
+if tls_bind:
+    service["EnvironmentVariables"]["RC_TLS_BIND"] = tls_bind
 (agents / "com.matt.rc-https.plist").write_bytes(plistlib.dumps(service))
 EOF
   load_agent com.matt.rc-https "$AGENTS/com.matt.rc-https.plist" || exit 1
@@ -319,7 +321,7 @@ case "$BIND" in
     PAGE="http://localhost:${PORT}"
     echo "==> launcher loaded. Its page is on this computer only; a phone uses the app (RUNBOOK.md):" ;;
   *)
-    PAGE="http://${IP}:${PORT}"
+    case "$BIND" in 0.0.0.0|::) PAGE="http://${IP}:${PORT}" ;; *) PAGE="http://${BIND}:${PORT}" ;; esac
     echo "==> launcher loaded. Bookmark / Add-to-Home-Screen on your phone:" ;;
 esac
 echo "    ${PAGE}/?token=<token>     (token: cat $TOKEN_FILE)"

@@ -134,6 +134,8 @@ device token once. `rcgo token list` and `rcgo token revoke` need no restart.
   service holds a copy of the launcher's. `--reload` restarts the launcher only.
 - After rotating the launcher's token, or replacing the whole `tls` folder:
   `launchctl kickstart -k gui/$(id -u)/com.matt.rc-https`.
+- It listens on every address. `RC_TLS_BIND=<address> ./install.sh --https` limits it to one, and a
+  re-run keeps that.
 - launchd restarts it if it dies. The watchdog does not check it, so a hang shows up only as the
   app's "can't reach" screen. Logs: `~/Library/Logs/rc-launcher/rc-https.log` and `.err`.
 - To stop using it: `launchctl bootout gui/$(id -u)/com.matt.rc-https`, delete its plist from
