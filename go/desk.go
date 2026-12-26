@@ -26,7 +26,7 @@ const (
 
 type claudeProc struct {
 	pid     int
-	parent  string
+	tty     string
 	started string // as ps says it: with the pid it names one process, for a pid is used again
 	cwd     string
 	kind    int // kindDesk, kindRemote, or kindUnknown when ps would not say
@@ -153,13 +153,13 @@ func procCwds(pids []string) map[string]string {
 func scanClaudes() []claudeProc {
 	me := strconv.Itoa(os.Getpid())
 	var pids []string
-	parent, started := map[string]string{}, map[string]string{}
-	for _, ln := range strings.Split(psInC("-A", "-ww", "-o", "pid=", "-o", "ppid=", "-o", "lstart=", "-o", "comm="), "\n") {
-		f := splitWS(ln, 8)
+	tty, started := map[string]string{}, map[string]string{}
+	for _, ln := range strings.Split(psInC("-A", "-ww", "-o", "pid=", "-o", "ppid=", "-o", "tty=", "-o", "lstart=", "-o", "comm="), "\n") {
+		f := splitWS(ln, 9)
 		// ppid: our own `claude auth status` probe is not a session
-		if len(f) == 8 && f[1] != me && filepath.Base(strings.TrimSpace(f[7])) == "claude" {
+		if len(f) == 9 && f[1] != me && filepath.Base(strings.TrimSpace(f[8])) == "claude" {
 			pids = append(pids, f[0])
-			parent[f[0]], started[f[0]] = f[1], strings.Join(f[2:7], " ")
+			tty[f[0]], started[f[0]] = f[2], strings.Join(f[3:8], " ")
 		}
 	}
 	if len(pids) == 0 {
@@ -190,7 +190,7 @@ func scanClaudes() []claudeProc {
 				kind = kindRemote
 			}
 		}
-		out = append(out, claudeProc{n, parent[pid], started[pid], cwd, kind})
+		out = append(out, claudeProc{n, tty[pid], started[pid], cwd, kind})
 	}
 	return out
 }
@@ -282,8 +282,9 @@ func signalSame(procs []claudeProc, sig syscall.Signal) []claudeProc {
 }
 
 // killProcs: SIGTERM, wait, SIGKILL any straggler. Graceful so each claude flushes its
-// transcript and deregisters before dying, and the thread stays resumable.
-func killProcs(procs []claudeProc) {
+// transcript and deregisters before dying, and the thread stays resumable. It returns those the
+// first signal reached.
+func killProcs(procs []claudeProc) []claudeProc {
 	procs = signalSame(procs, syscall.SIGTERM)
 	alive := func(p claudeProc) bool { return processAlive(p.pid) }
 	deadline := time.Now().Add(5 * time.Second)
@@ -291,4 +292,5 @@ func killProcs(procs []claudeProc) {
 		time.Sleep(150 * time.Millisecond)
 	}
 	signalSame(procs, syscall.SIGKILL)
+	return procs
 }

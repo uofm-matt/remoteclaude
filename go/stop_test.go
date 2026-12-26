@@ -80,7 +80,9 @@ func TestAStopSparesAProcessThatTookOverTheID(t *testing.T) {
 	earlier := found
 	earlier.started = "Thu Jan  1 00:00:00 2026"
 	began := time.Now()
-	killProcs([]claudeProc{earlier})
+	if reached := killProcs([]claudeProc{earlier}); len(reached) != 0 {
+		t.Error("it says it stopped", reached)
+	}
 	if took := time.Since(began); took > 2*time.Second {
 		t.Error("it waited for the other process to end:", took)
 	}
@@ -115,11 +117,13 @@ func TestTheScanWorksInAnyLocale(t *testing.T) {
 }
 
 // launcherLike starts what the launcher starts for proj: a tmux session with a claude in it that
-// ps shows as one with remote control.
+// ps shows as one with remote control. Two scripts are around it, as when claude is a wrapper.
 func (w *v1World) launcherLike(proj string) {
 	w.t.Helper()
+	w.write("wrap", "#!/bin/sh\n\"$@\"\ntrue\n", 0o755)
+	wrap := filepath.Join(w.root, "wrap") + " "
 	cmd := exec.Command(filepath.Join(w.root, "tmux"), "new-session", "-d", "-s", sessionName(proj),
-		claudeNamed(w.t)+` -c ' --remote-control x 2>/dev/null || read _'`)
+		wrap+wrap+claudeNamed(w.t)+` -c ' --remote-control x 2>/dev/null || read _'`)
 	cmd.Dir = w.s.projectDir(proj)
 	if err := cmd.Run(); err != nil {
 		w.t.Fatal(err)
