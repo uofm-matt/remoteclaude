@@ -1,8 +1,8 @@
 # Signing in with Google instead of pasting a token
 
-Proposed 2026-12-26. Nothing here is built. `README.md` beside this file holds the decisions that
-stand today. This would change two of them: "no route makes a token", and pairing over HTTP being
-left out.
+Proposed 2026-12-26. Step 0 is done and Google answers as this design needs. The rest is not
+built. `README.md` beside this file holds the decisions that stand today. This would change two of
+them: "no route makes a token", and pairing over HTTP being left out.
 
 ## The idea
 
@@ -118,8 +118,20 @@ Two earlier versions were broken by reviewers, and the attacks are now tests:
 - A second computer could pass a sign-in on and get a shell on the first. Naming the server in the
   nonce stopped that only while no two shared a name. So the nonce holds the certificate.
 
-**Not tried:** a real Google sign-in. Two things rest on that. `azp` has to be the Android client,
-which Google's page says "may be the case". The nonce has to come back unchanged.
+**A real sign-in, 2026-12-26,** with a throwaway app on a phone with Android's Credential Manager:
+
+| Claim | What came back |
+|---|---|
+| `alg` | `RS256` |
+| `iss` | `https://accounts.google.com` |
+| `aud` | the web client |
+| `azp` | the Android client, which Google's page only says "may be the case" |
+| `nonce` | as sent, 43 characters |
+| `sub` | text, 21 characters |
+| `email_verified` | `true`, not text |
+| `iat`, `exp` | whole numbers, 3600 seconds apart |
+
+**Not tried:** checking the signature of a real token. The throwaway app only read it.
 
 ## Threats
 
@@ -128,17 +140,17 @@ which Google's page says "may be the case". The nonce has to come back unchanged
   in again makes a new one. The APK is a debug build today, so someone holding the unlocked phone
   can get at the app's data over USB. Step 2 ends that.
 - **Another app on the phone.** Google should name our Android client in `azp` only for our package
-  name and signing certificate, and step 0 looks at that. It makes the signing key in GitHub
-  Actions part of the login.
+  name and signing certificate. In step 0 it named ours. That it refuses another app was not tried.
+  It makes the signing key in GitHub Actions part of the login.
 - **Someone in the house.** They can get a challenge, which is no use without the owner's account.
   The old routes over plain HTTP with the shared token stay the weaker door. See below.
 - **A session on the computer.** Not fixed. It can run `rcgo token new`, as today.
 
 ## Building it
 
-0. **One real sign-in first.** Make the Google project and both clients, build a throwaway APK from
-   a branch, and look at `iss`, `aud`, `azp`, `nonce`, `email_verified` and `sub`. Stop here if they
-   are not as above. Google asks for the APK's signing SHA-1, which `apksigner verify --print-certs` prints.
+0. **One real sign-in first.** Done 2026-12-26, see "What was tried". The app itself has its own
+   Android client in the same project, because a client is for one package name. Google asks for the
+   APK's signing SHA-1, which `apksigner verify --print-certs` prints.
 1. **Server.** End dates; the file lock; the three calls; `Status.token_expires_at`; `rcgo google
    set`. The contract suite signs with a test key, which the server takes only on a loopback
    address. Its own device entries are dated 2026-01-01 and need today's date.
@@ -147,10 +159,10 @@ which Google's page says "may be the case". The nonce has to come back unchanged
    Play services part, and `googleid` 1.2.1. `gradle/verification-metadata.xml` has to be written
    again on Linux before anything builds. CI uses a stand-in for Google's sheet.
 
-Google does the first sign-in's work in a project of type Personal. It lets in only the account
-that made it, needs no review and has no 7-day limit. The type cannot be changed afterwards.
-Whether it works with an Android client is what step 0 finds out. The fallback is a second project,
-External and in Testing, which has no 7-day limit either when only name and address are asked for.
+The Google project is of type Personal. It lets in only the account that made it, needs no review
+and has no 7-day limit. The type cannot be changed afterwards. It works with an Android client. It
+can be chosen only on [its own page](https://console.cloud.google.com/auth/overview/personal),
+which makes a new project for it, so a project made beforehand is of no use.
 
 Google deletes a client that goes unused for six months. Signing in every 90 days prevents that.
 
