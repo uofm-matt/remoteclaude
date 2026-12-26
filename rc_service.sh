@@ -3,11 +3,12 @@
 
 OS="$(uname -s)"
 
-# installed KEY [healthcheck]: the value, or a failure when the service has none. The watchdog's
-# plist/unit carries RC_NOTIFY_URL; every other value lives in the launcher's.
+# installed KEY [healthcheck|https]: the value, or a failure when the service has none. The
+# watchdog's plist/unit carries RC_NOTIFY_URL and the HTTPS service's RC_TLS_BIND; every other
+# value lives in the launcher's.
 installed() {
   local svc=rc-launcher f line
-  [ "${2:-}" = healthcheck ] && svc=rc-healthcheck
+  [ -z "${2:-}" ] || svc="rc-$2"
   case "$OS" in
     Darwin) f="$HOME/Library/LaunchAgents/com.matt.${svc}.plist"  # PlistBuddy prints a notice, not nothing, for a missing file
             [ -f "$f" ] && /usr/libexec/PlistBuddy -c "Print :EnvironmentVariables:$1" "$f" 2>/dev/null ;;

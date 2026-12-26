@@ -64,7 +64,9 @@ ROOTS_FILE = Path(
 PORT = int(
     os.environ.get("RC_LAUNCHER_PORT") or "8787"
 )  # empty env must not ValueError
-BIND = os.environ.get("RC_LAUNCHER_BIND", "0.0.0.0")
+# this computer only: the one token opens everything here, and it would cross the network in
+# plain HTTP. A phone goes to the Go server over HTTPS with a token of its own.
+BIND = os.environ.get("RC_LAUNCHER_BIND") or "127.0.0.1"
 HOST = socket.gethostname().split(".")[0]
 CLAUDE_JSON = os.path.expanduser("~/.claude.json")
 # per-project transcripts

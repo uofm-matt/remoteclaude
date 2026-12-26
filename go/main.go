@@ -56,7 +56,7 @@ func main() {
 	case err != nil:
 		log.Fatal(cfg.serverCert(), ": ", err)
 	default:
-		ln := listen(cfg.Bind, cfg.TLSPort)
+		ln := listen(cfg.TLSBind, cfg.TLSPort)
 		fmt.Printf("rcgo on https://%s\n", ln.Addr())
 		go func() { log.Fatal(srv.ServeTLS(ln, "", "")) }()
 	}
@@ -113,6 +113,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if isV1(r.URL.Path) {
 		s.serveV1(w, r)
+		return
+	}
+	if r.TLS != nil { // the port the network can reach has v1 and nothing that takes the shared token
+		s.send(w, r, http.StatusNotFound, []byte("not found"), sendOpts{closeConn: r.ContentLength != 0})
 		return
 	}
 	if !s.authed(r, q) {

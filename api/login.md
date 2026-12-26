@@ -156,14 +156,11 @@ Google deletes a client that goes unused for six months. Signing in every 90 day
 
 ## Beside this, and more urgent
 
-The shared token of the old pages opens everything, crosses the network in plain HTTP, and sits in
+The shared token of the old pages opens everything, crossed the network in plain HTTP, and sits in
 a cookie that browsers also send to any other web server on the same address. Google sign-in does
-not touch it. Every script found that uses it runs on the computer itself, so the old routes could
-answer there only, with a new token.
-
-It costs two things: the old pages in browsers elsewhere, and, until v1 has them, adding a root and
-closing an outside session from the phone. `install.sh --https` copies the launcher's settings, so
-`RC_LAUNCHER_BIND=127.0.0.1` would also cut the phone off unless the installer leaves it out.
+not touch it. So since 2026-12-26 the old pages answer on the computer itself only, unless
+`RC_LAUNCHER_BIND` says otherwise, and the HTTPS port has none of them. A token that was in use
+before then has crossed the network and should be replaced.
 
 ## Rejected
 
@@ -181,8 +178,8 @@ closing an outside session from the phone. `install.sh --https` copies the launc
 
 1. A phone pairs only at home. Otherwise a taken-over Google account is probably a shell from
    anywhere.
-2. The old pages will answer on the computer only. First v1 gets roots and closing an outside
-   session (`README.md`, decisions 7 and 8), and the phone moves to the native app.
+2. The old pages answer on the computer only, now that v1 has roots and closing an outside
+   session (`README.md`, decisions 7 and 8).
 3. Step 0 comes first, with a throwaway app that is not in this repo.
 
 The 90 days stand as recommended.

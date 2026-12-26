@@ -130,6 +130,20 @@ class InstallTest(unittest.TestCase):
         self._run("install.sh", RC_SNAPSHOT="")
         self.assertEqual(self._launcher_env()["RC_SNAPSHOT"], "")
 
+    def test_the_page_is_on_the_network_only_when_asked_for(self):
+        done = self._run("install.sh")
+        self.assertEqual(self._launcher_env()["RC_LAUNCHER_BIND"], "127.0.0.1")
+        self.assertIn("http://localhost:8787/?token=", done.stdout)
+        self.assertNotRegex(done.stdout, r"http://(?!localhost)")
+        for given in ({"RC_LAUNCHER_BIND": "0.0.0.0"}, {}):  # and a re-run keeps it
+            done = self._run("install.sh", **given)
+            self.assertEqual(self._launcher_env()["RC_LAUNCHER_BIND"], "0.0.0.0")
+            self.assertNotIn("http://localhost", done.stdout)
+        done = self._run("install.sh", RC_LAUNCHER_BIND="10.9.8.7")
+        self.assertIn("http://10.9.8.7:8787/?token=", done.stdout)
+        done = self._run("install.sh", RC_LAUNCHER_BIND="")
+        self.assertIn("http://localhost:8787/?token=", done.stdout)
+
     def test_a_first_install_uses_the_defaults(self):
         self._run("install.sh")
         env = self._launcher_env()
@@ -174,6 +188,13 @@ exec "{sys.executable}" "$@"
             self.assertEqual(done.returncode, 1, port)
             self.assertIn("RC_LAUNCHER_PORT", done.stdout)
         self.assertFalse(self.calls.exists())
+
+    def test_an_ipv6_address_is_refused(self):
+        for bind in ("::", "::1", "fd00::1"):
+            done = self._run("install.sh", RC_LAUNCHER_BIND=bind)
+            self.assertEqual(done.returncode, 1, bind)
+            self.assertIn("RC_LAUNCHER_BIND", done.stdout + done.stderr)
+            self.assertFalse((self.home / ".config/rc-launcher/token").exists())
 
     @unittest.skipUnless(DARWIN, "launchd plists")
     def test_a_port_of_the_https_service_is_refused(self):
@@ -316,7 +337,7 @@ exec "{sys.executable}" "$@"
         self.assertNotIn("enable-linger", self._run("install.sh").stdout)
         self._stub("loginctl", "exit 1\n")
         self._stub("hostname", "exit 1\n")  # as on a host whose hostname has no -I
-        done = self._run("install.sh")
+        done = self._run("install.sh", RC_LAUNCHER_BIND="0.0.0.0")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("sudo loginctl enable-linger", done.stdout)
         self.assertIn("http://<host-ip>:8787", done.stdout)
@@ -419,6 +440,20 @@ exec "{sys.executable}" "$@"
         self._run("uninstall.sh")
         self.assertFalse((self.home / HTTPS_PLIST).exists())
         self.assertRegex(self.calls.read_text(), r"bootout gui/\d+/com.matt.rc-https")
+
+    @unittest.skipUnless(DARWIN, "launchd plists")
+    def test_https_keeps_the_address_it_was_given(self):
+        self._https_ready()
+        for given in ({"RC_TLS_BIND": "127.0.0.1"}, {}):
+            done = self._run("install.sh", "--https", **given)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            service = plistlib.loads((self.home / HTTPS_PLIST).read_bytes())
+            self.assertEqual(
+                service["EnvironmentVariables"]["RC_TLS_BIND"], "127.0.0.1"
+            )
+        self._run("install.sh", "--https", RC_TLS_BIND="")
+        service = plistlib.loads((self.home / HTTPS_PLIST).read_bytes())
+        self.assertNotIn("RC_TLS_BIND", service["EnvironmentVariables"])
 
     @unittest.skipUnless(DARWIN, "launchd plists")
     def test_https_tries_again_while_the_old_service_is_still_leaving(self):
