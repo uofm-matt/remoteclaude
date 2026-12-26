@@ -138,18 +138,20 @@ cd remoteclaude
 
 It needs Python 3.12 or newer. It installs `tmux` if missing, generates a token (stored at
 `~/.config/rc-launcher/token`, never in the repo), registers the state hook,
-loads the service (launchd on macOS, systemd --user on Linux), and prints your
-phone URL plus the remaining host-specific steps. See [RUNBOOK.md](RUNBOOK.md)
+loads the service (launchd on macOS, systemd --user on Linux), and prints the
+page's address plus the remaining host-specific steps. See [RUNBOOK.md](RUNBOOK.md)
 for the complete walkthrough, including the network setup and how to recover if
 the login lapses while you're away.
 
 ## Security
 
-The launcher binds `0.0.0.0` and is guarded by a random token kept in a `0600`
-file outside the repo (`~/.config/rc-launcher/token`) — never in version control,
+The launcher's page answers on the computer itself only, and is guarded by a random token kept
+in a `0600` file outside the repo (`~/.config/rc-launcher/token`) — never in version control,
 the service files, or CI. The token is sent once (URL or bookmark),
 stored as an HttpOnly cookie, then dropped from the URL so it stays out of logs
-and history. Reach it over your LAN or a VPN/subnet route; don't expose the port
+and history. A phone uses the Android app, over HTTPS with a token of its own. Without the app,
+`RC_LAUNCHER_BIND=0.0.0.0 ./install.sh` puts the page on the network, where the token crosses it
+in plain HTTP. Reach either over your LAN or a VPN/subnet route; don't expose the ports
 directly to the internet. Remote Control sessions need the claude.ai OAuth login
 (API keys won't open them).
 

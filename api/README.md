@@ -16,7 +16,8 @@ rcgo cert <lan-ip> <name>.local    # every address and name clients will use
 ```
 
 That writes `ca.pem`, `ca.key` and `server.pem` in `~/.config/rc-launcher/tls` (`RC_TLS_DIR`), and
-the server then answers on port 8788 (`RC_TLS_PORT`) as well as the plain one. Install `ca.pem` on
+the server then answers on port 8788 (`RC_TLS_PORT`) as well as the plain one. Only v1 and
+`/version` are there, and the plain one is on this computer only. Install `ca.pem` on
 each client; the other two files never leave the computer. The CA can vouch only for TLS servers at
 the hosts it was made with, at names under them, and at this computer's own loopback address, so its key is no use for posing as another
 site. A new address means a new CA on every client: delete the folder and start again.

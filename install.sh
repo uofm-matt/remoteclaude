@@ -31,6 +31,7 @@ keep() {
 }
 
 PORT="$(keep RC_LAUNCHER_PORT RC_LAUNCHER_PORT "" 8787)"
+BIND="$(keep RC_LAUNCHER_BIND RC_LAUNCHER_BIND "" 127.0.0.1)"  # 0.0.0.0 puts the web page on the network, in plain HTTP
 PROJECTS_PARENT="$(keep RC_PROJECTS_PARENT RC_PROJECTS_PARENT "" "$HOME/projects")"
 if [ -n "${RC_REMOTE:-}" ] && [ -n "${RC_SHARE_DIR+x}" ]; then
   unset RC_SHARE_DIR  # the launcher gives it to every session, so here it is nobody's choice
@@ -100,12 +101,12 @@ if [ "${1:-}" = "--https" ]; then
   mv "$RCGO.new" "$RCGO"
   # without a certificate the server runs on plain HTTP only, and with a bad one not at all
   openssl x509 -noout -checkend 0 -in "$TLS/server.pem" >/dev/null 2>&1 || { echo "!! no valid certificate: run '$RCGO cert <lan-ip> <name>.local', then this again"; exit 1; }
-  "$PY" - "$AGENTS" "$RCGO" <<'EOF'
+  "$PY" - "$AGENTS" "$RCGO" "$(keep RC_TLS_BIND RC_TLS_BIND https "")" <<'EOF'
 import plistlib
 import sys
 from pathlib import Path
 
-agents, rcgo = Path(sys.argv[1]), sys.argv[2]
+agents, rcgo, tls_bind = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
 service = plistlib.loads((agents / "com.matt.rc-launcher.plist").read_bytes())
 logs = Path(service["StandardOutPath"]).parent
 service |= {
@@ -116,6 +117,8 @@ service |= {
 }
 # the server always opens a plain port too, and the launcher has 8787
 service["EnvironmentVariables"] |= {"RC_LAUNCHER_PORT": "8789", "RC_TLS_PORT": "8788"}
+if tls_bind:
+    service["EnvironmentVariables"]["RC_TLS_BIND"] = tls_bind
 (agents / "com.matt.rc-https.plist").write_bytes(plistlib.dumps(service))
 EOF
   load_agent com.matt.rc-https "$AGENTS/com.matt.rc-https.plist" || exit 1
@@ -132,7 +135,8 @@ case "$NOTIFY_URL" in ""|http://?*|https://?*) ;; *) echo "!! RC_NOTIFY_URL is $
 case "$PORT" in ""|*[!0-9]*|??????*) PORT_OK="" ;; *) [ "$PORT" -ge 1 ] && [ "$PORT" -le 65535 ] && PORT_OK=1 || PORT_OK="" ;; esac
 [ -n "$PORT_OK" ] || { echo "!! RC_LAUNCHER_PORT has to be a number from 1 to 65535"; exit 1; }
 PORT=$((10#$PORT))  # 08789 is 8789 too
-case "$PROJECTS_PARENT$SHARE_DIR$RESUME$SPAWN$PROJECT_GROUPS$ROOTS$ROOT_PARENTS$SNAPSHOT$CLAUDE_BIN$TMUX_BIN$NOTIFY_URL$MODEL" in
+case "$BIND" in *:*) echo "!! RC_LAUNCHER_BIND is $BIND, and the launcher listens on IPv4 only"; exit 1 ;; esac
+case "$BIND$PROJECTS_PARENT$SHARE_DIR$RESUME$SPAWN$PROJECT_GROUPS$ROOTS$ROOT_PARENTS$SNAPSHOT$CLAUDE_BIN$TMUX_BIN$NOTIFY_URL$MODEL" in
   *$'\n'*) echo "!! every RC_* setting has to be one line"; exit 1 ;;  # the rest would be lines of the unit file
 esac
 if [ -f "$HOME/Library/LaunchAgents/com.matt.rc-https.plist" ]; then
@@ -197,6 +201,7 @@ install_launchd() {
     <key>RC_CLAUDE_BIN</key><string>$(x "$CLAUDE_BIN")</string>
     <key>RC_TMUX_BIN</key><string>$(x "$TMUX_BIN")</string>
     <key>RC_LAUNCHER_PORT</key><string>$(x "$PORT")</string>
+    <key>RC_LAUNCHER_BIND</key><string>$(x "$BIND")</string>
     <key>RC_SHARE_DIR</key><string>$(x "$SHARE_DIR")</string>
     <key>RC_RESUME</key><string>$(x "$RESUME")</string>
     <key>RC_SPAWN</key><string>$(x "$SPAWN")</string>
@@ -257,6 +262,7 @@ Environment=$(q "RC_PROJECTS_PARENT=$PROJECTS_PARENT")
 Environment=$(q "RC_CLAUDE_BIN=$CLAUDE_BIN")
 Environment=$(q "RC_TMUX_BIN=$TMUX_BIN")
 Environment=$(q "RC_LAUNCHER_PORT=$PORT")
+Environment=$(q "RC_LAUNCHER_BIND=$BIND")
 Environment=$(q "RC_SHARE_DIR=$SHARE_DIR")
 Environment=$(q "RC_RESUME=$RESUME")
 Environment=$(q "RC_SPAWN=$SPAWN")
@@ -311,8 +317,15 @@ case "$OS" in
   Linux)  IP="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"; [ -n "$IP" ] || IP="<host-ip>" ;;
 esac
 echo
-echo "==> launcher loaded. Bookmark / Add-to-Home-Screen on your phone:"
-echo "    http://${IP}:${PORT}/?token=<token>     (token: cat $TOKEN_FILE)"
+case "$BIND" in
+  ""|127.*|localhost)
+    PAGE="http://localhost:${PORT}"
+    echo "==> launcher loaded. Its page is on this computer only; a phone uses the app (RUNBOOK.md):" ;;
+  *)
+    case "$BIND" in 0.0.0.0) PAGE="http://${IP}:${PORT}" ;; *) PAGE="http://${BIND}:${PORT}" ;; esac
+    echo "==> launcher loaded. Bookmark / Add-to-Home-Screen on your phone:" ;;
+esac
+echo "    ${PAGE}/?token=<token>     (token: cat $TOKEN_FILE)"
 echo "    (never echoed here — a printed token lands in terminal scrollback/transcripts;"
 echo "     it's stored once as a cookie, then dropped from the URL)"
 echo
@@ -329,8 +342,8 @@ else
   echo "    keep the host awake / auto-starting per your distro"
   [ -n "$LINGERS" ] || echo "    sudo loginctl enable-linger $(id -un)   (or the launcher stops when you log out)"
 fi
-echo "    file share: sessions drop into ${SHARE_DIR}; browse at http://${IP}:${PORT}/files"
+echo "    file share: sessions drop into ${SHARE_DIR}; browse at ${PAGE}/files"
 echo "    resume: a tap reopens the project's last thread (RC_RESUME=${RESUME}; RC_RESUME=off ./install.sh turns it off)"
-echo "    reach it: same LAN, or a VPN / tailnet subnet route to ${IP}"
+echo "    reach this computer from the phone: same LAN, or a VPN / tailnet subnet route to ${IP}"
 echo "    optional: RC_NOTIFY_URL=https://ntfy.sh/your-topic ./install.sh  (phone push on login lapse)"
 echo "    optional: RC_SNAPSHOT=1 ./install.sh  (git-checkpoint the tree before each remote turn)"

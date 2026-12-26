@@ -126,7 +126,7 @@ class World(contextlib.ExitStack):
             "TMUX_TMPDIR": str(self.root),
             "RC_CLAUDE_BIN": str(claude),
             "RC_TMUX_BIN": self.tmux,
-            "RC_LAUNCHER_BIND": "127.0.0.1",
+            "RC_TLS_BIND": "127.0.0.1",  # the plain port is on this computer only by itself
             "RC_LAUNCHER_TOKEN_FILE": str(self.config / "token"),
             "RC_DEVICE_TOKENS_FILE": str(self.device_file),
             "RC_TLS_DIR": str(self.tls),
