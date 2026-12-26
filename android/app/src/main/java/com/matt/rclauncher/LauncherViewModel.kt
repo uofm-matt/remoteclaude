@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.matt.rclauncher.api.models.ProjectResult
+import com.matt.rclauncher.api.models.Roots
 import com.matt.rclauncher.api.models.SettingsRequest
 import com.matt.rclauncher.api.models.Status
 import com.matt.rclauncher.api.models.StopRequest
@@ -25,6 +26,8 @@ internal data class LauncherState(
     /** The model a launch asks for, or null for the server's default. Not kept: a costly one
      *  picked last week should not be used by accident. */
     val model: String? = null,
+    /** The folders projects come from, once they were asked for. */
+    val roots: Roots? = null,
 )
 
 /** The launcher screen: the status, asked every 5 seconds, and what a tap does. */
@@ -89,6 +92,29 @@ internal class LauncherViewModel(application: Application) : AndroidViewModel(ap
         refresh()
     }
 
+    fun readRoots() = changeRoots { }
+
+    fun addRoot(path: String) = changeRoots { it.addRoot(path) }
+
+    fun removeRoot(path: String) = changeRoots { it.removeRoot(path) }
+
+    private fun changeRoots(change: suspend (Server) -> Unit) = act(ROOTS, "asking\u2026") { server ->
+        try {
+            change(server)
+        } catch (e: ServerProblem) {
+            if (e.status != null) showRoots(server)  // a refusal: the list was out of date
+            throw e
+        }
+        showRoots(server)
+    }
+
+    private suspend fun showRoots(server: Server) {
+        val roots = server.roots()
+        if (server === app.server.value) current.update { it.copy(roots = roots) }
+        shown = asked
+        refresh()  // the projects in them come and go too
+    }
+
     private suspend fun start(server: Server, project: String) {
         val model = current.value.model
         val result = server.launch(project, model)
@@ -130,6 +156,8 @@ internal class LauncherViewModel(application: Application) : AndroidViewModel(ap
 
     companion object {
         const val POLL_MS = 5000L
-        const val SETTINGS = "the settings"  // no project's name has a space
+        // no project's name has a space
+        const val SETTINGS = "the settings"
+        const val ROOTS = "the project folders"
     }
 }

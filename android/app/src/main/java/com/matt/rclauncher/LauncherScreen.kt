@@ -76,7 +76,8 @@ internal fun LauncherScreen(model: LauncherViewModel, app: RcApp, onFiles: () ->
     var filter by rememberSaveable { mutableStateOf("") }
     var settings by rememberSaveable { mutableStateOf(false) }
     var naming by rememberSaveable { mutableStateOf(false) }
-    var closingDesk by rememberSaveable { mutableStateOf<String?>(null) }
+    var folders by rememberSaveable { mutableStateOf(false) }
+    var closing by rememberSaveable { mutableStateOf<Pair<String, StopRequest.Kind>?>(null) }
     var pulled by remember { mutableStateOf(false) }
     val snacks = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
@@ -146,7 +147,7 @@ internal fun LauncherScreen(model: LauncherViewModel, app: RcApp, onFiles: () ->
                             onLaunch = { launch(project.id) },
                             onPin = { app.choices.update { it.togglePin(project.id) } },
                             onStop = { kind ->
-                                if (kind == StopRequest.Kind.desk) closingDesk = project.id else model.stop(project.id, kind)
+                                if (kind == StopRequest.Kind.launcher) model.stop(project.id, kind) else closing = project.id to kind
                             },
                         )
                     }
@@ -168,15 +169,16 @@ internal fun LauncherScreen(model: LauncherViewModel, app: RcApp, onFiles: () ->
         }
     }
 
-    if (settings) SettingsDialog(app, state, model::change) { settings = false }
+    if (settings) SettingsDialog(app, state, model::change, onFolders = { settings = false; folders = true }) { settings = false }
+    if (folders) RootsDialog(model, state) { folders = false }
     if (naming) NewProjectDialog(projects, filter, ::create) { naming = false }
-    closingDesk?.let { project ->
+    closing?.let { (project, kind) ->
         AlertDialog(
-            onDismissRequest = { closingDesk = null },
-            title = { Text("Close $project at the desk?") },
-            text = { Text("Someone opened this session on the computer itself.") },
-            confirmButton = { TextButton({ closingDesk = null; model.stop(project, StopRequest.Kind.desk) }) { Text("Close it") } },
-            dismissButton = { TextButton({ closingDesk = null }) { Text("Keep it") } },
+            onDismissRequest = { closing = null },
+            title = { Text(if (kind == StopRequest.Kind.desk) "Close $project at the desk?" else "Close $project?") },
+            text = { Text("This app did not start this session. Someone opened it on the computer itself.") },
+            confirmButton = { TextButton({ closing = null; model.stop(project, kind) }) { Text("Close it") } },
+            dismissButton = { TextButton({ closing = null }) { Text("Keep it") } },
         )
     }
 }
@@ -273,7 +275,8 @@ private fun ProjectRow(
         val kind = when (session?.kind) {
             SessionKind.launcher -> StopRequest.Kind.launcher
             SessionKind.desk -> StopRequest.Kind.desk
-            else -> null  // v1 closes no session that was started some other way
+            SessionKind.external -> StopRequest.Kind.external
+            else -> null  // none, or a kind that a newer server knows
         }
         if (kind != null && busy == null) {
             TextButton({ onStop(kind) }) { Text("\u2715", Modifier.semantics { contentDescription = "close ${project.id}" }, color = quiet) }

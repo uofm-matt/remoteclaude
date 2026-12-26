@@ -137,3 +137,23 @@ Written by `refute.py`; the format is parsed, so keep the `- key: value` shape.
 - oracle: ps parentage of every live session: parents are tmux or zsh, never the launcher; the only claude process the launcher starts directly is the auth status login check
 - cost: one read-only ps check; raised by one panel model (lead 3e189a4b, job 50bb38e4)
 - unmeasured: a future launch path that starts claude directly instead of through tmux would be hidden
+
+## Removing a root fails with 409 while its parent is away, when RC_ROOT_PARENTS names the parent through a link
+
+- scope: `go/v1_roots.go`, `go/projects.go`
+- verdict: REFUTED
+- measured: 2026-12-26
+- commit: 92510c4f0c7a3362f11b1d66b76c885462e3bb34
+- oracle: TestARootIsRemovedWhileItsLinkedParentIsAway and the last case of TestARootNamedInTheSettingIsNotRemoved: realpathFull resolves links as far as the path exists, so the parent still matches
+- cost: one test run
+- unmeasured: A parent whose link is itself on the missing disk
+
+## ps lstart is too coarse or unsteady to tell two processes with one pid apart
+
+- scope: `go/desk.go`
+- verdict: REFUTED
+- measured: 2026-12-26
+- commit: 92510c4f0c7a3362f11b1d66b76c885462e3bb34
+- oracle: 20 seconds of repeated ps on procps 3.3.17 and 4.0.4 gave one value each in about 20000 reads; a pid can only repeat within one second if the whole pid range is used up in it
+- cost: 
+- unmeasured: Clock changes of a second or more between the scan and the signal, which spare the process

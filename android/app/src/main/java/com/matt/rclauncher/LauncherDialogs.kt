@@ -16,6 +16,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -31,7 +32,9 @@ import com.matt.rclauncher.api.models.SettingsRequest
 import kotlin.math.roundToInt
 
 @Composable
-internal fun SettingsDialog(app: RcApp, state: LauncherState, onChange: (SettingsRequest) -> Unit, onClose: () -> Unit) {
+internal fun SettingsDialog(
+    app: RcApp, state: LauncherState, onChange: (SettingsRequest) -> Unit, onFolders: () -> Unit, onClose: () -> Unit,
+) {
     val choices by app.choices.state.collectAsStateWithLifecycle()
     AlertDialog(
         onDismissRequest = onClose,
@@ -46,6 +49,7 @@ internal fun SettingsDialog(app: RcApp, state: LauncherState, onChange: (Setting
                     Toggle("Isolate each session in its own git worktree", stored.worktree, idle) {
                         onChange(SettingsRequest(worktree = it))
                     }
+                    TextButton(onFolders) { Text("Project folders\u2026") }
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("Theme", Modifier.weight(1f))
@@ -74,6 +78,41 @@ private fun Toggle(text: String, on: Boolean, enabled: Boolean, onChange: (Boole
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(text, Modifier.weight(1f))
         Switch(on, onChange, Modifier.semantics { contentDescription = text }, enabled = enabled)
+    }
+
+/** The folders projects come from besides the main one. The computer says which may come and go. */
+@Composable
+internal fun RootsDialog(model: LauncherViewModel, state: LauncherState, onClose: () -> Unit) {
+    LaunchedEffect(model) { model.readRoots() }
+    val idle = LauncherViewModel.ROOTS !in state.busy
+    val roots = state.roots
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Project folders") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(4.dp)) {
+                when {
+                    roots == null -> Text(if (idle) "The computer did not list them." else "asking\u2026")
+                    roots.roots.isEmpty() && roots.offered.isEmpty() ->
+                        Text("None. RC_ROOT_PARENTS on the computer says which folders this app may add.")
+                }
+                for (root in roots?.roots.orEmpty()) {
+                    FolderRow(root.path, "Remove".takeIf { root.removable }, idle) { model.removeRoot(root.path) }
+                }
+                for (path in roots?.offered.orEmpty()) FolderRow(path, "Add", idle) { model.addRoot(path) }
+            }
+        },
+        confirmButton = { TextButton(onClose) { Text("Done") } },
+    )
+}
+
+@Composable
+private fun FolderRow(path: String, action: String?, enabled: Boolean, onClick: () -> Unit) =
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(path, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        if (action != null) {
+            TextButton(onClick, Modifier.semantics { contentDescription = "$action $path" }, enabled = enabled) { Text(action) }
+        }
     }
 
 @Composable
