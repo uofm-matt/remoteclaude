@@ -94,6 +94,7 @@ class World(contextlib.ExitStack):
         self.states = self.root / "states"
         self.config = self.root / "config"
         self.bin = self.root / "bin"
+        self.more = self.root / "more"
         self.tls = self.config / "tls"
         for d in (
             self.projects,
@@ -101,6 +102,7 @@ class World(contextlib.ExitStack):
             self.states,
             self.config,
             self.bin,
+            self.more,
             self.tls,
         ):
             d.mkdir()
@@ -132,6 +134,7 @@ class World(contextlib.ExitStack):
             "RC_LAUNCHER_SETTINGS_FILE": str(self.config / "settings.json"),
             "RC_PROJECTS_PARENT": str(self.projects),
             "RC_PROJECT_GROUPS": "grp",
+            "RC_ROOT_PARENTS": str(self.more),
             "RC_SHARE_DIR": str(self.share),
             "RC_STATE_DIR": str(self.states),
             "RC_STOP_WAIT": "2",
@@ -266,6 +269,7 @@ def main() -> int:
         w.project("grp/gamma")
         (w.share / "hello.txt").write_text("hello\n")
         (w.share / "sub").mkdir()
+        (w.more / "extra" / "delta").mkdir(parents=True)
         env = os.environ | {
             "RC_BASE": w.base,
             "RC_TOKEN": TOKEN,

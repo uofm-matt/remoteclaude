@@ -119,8 +119,10 @@ paths:
       operationId: stopSession
       summary: Close one kind of session of a project
       description: |
-        Closes only the kind that is named, so a desk session is closed only by a request that
-        says `desk`. Answers when it is gone, within about 7 seconds.
+        Closes only the kind that is named, so a session someone opened on the computer is
+        closed only by a request that says `desk` or `external`. While a `launcher` session is
+        live no `external` one is reported, and none is closed. Answers when it is gone, within
+        about 7 seconds.
       requestBody:
         required: true
         content:
@@ -138,7 +140,9 @@ paths:
         "401": {$ref: "#/components/responses/Unauthorized"}
         "404": {$ref: "#/components/responses/NoSuchProject"}
         "409":
-          description: It is still running after an interrupt and a kill.
+          description: |
+            It is still running after an interrupt and a kill, or it cannot be told apart from
+            another process, which is then left alone.
           content:
             application/problem+json:
               schema: {$ref: "#/components/schemas/Problem"}
@@ -186,6 +190,69 @@ paths:
           description: Stored.
         "400": {$ref: "#/components/responses/Invalid"}
         "401": {$ref: "#/components/responses/Unauthorized"}
+        "507": {$ref: "#/components/responses/NotStored"}
+  /roots:
+    get:
+      tags: [launcher]
+      operationId: listRoots
+      summary: The folders projects are listed from, besides the main one
+      description: |
+        A root is a folder whose subfolders are projects, listed as `<its name>/<theirs>`. The
+        owner names on the computer which parent folders this API may touch. Without any,
+        `offered` is empty and nothing is `removable`.
+      responses:
+        "200":
+          description: What there is, and what could be added.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Roots"}
+        "400": {$ref: "#/components/responses/Invalid"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+    post:
+      tags: [launcher]
+      operationId: addRoot
+      summary: Make sure an offered folder is a root
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/NewRoot"}
+      responses:
+        "204":
+          description: It is a root.
+        "400": {$ref: "#/components/responses/Invalid"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "409":
+          description: |
+            Not a folder in `Roots.offered`. The answer is the same whether or not there is
+            anything at `path`.
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "507": {$ref: "#/components/responses/NotStored"}
+    delete:
+      tags: [launcher]
+      operationId: removeRoot
+      summary: Make sure a folder is no root
+      description: |
+        Only takes it off the list. The folder, what is in it and any live session stay as they
+        are.
+      parameters:
+        - name: path
+          in: query
+          required: true
+          description: A `path` from `Roots.roots`.
+          schema: {type: string, minLength: 1, maxLength: 4096}
+      responses:
+        "204":
+          description: It is no root.
+        "400": {$ref: "#/components/responses/Invalid"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "409":
+          description: It is a root that is not `removable`.
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
         "507": {$ref: "#/components/responses/NotStored"}
   /folder:
     get:
@@ -525,8 +592,7 @@ components:
         project: {type: string, maxLength: 511, description: A project `id`., example: group/name}
         kind:
           type: string
-          enum: [launcher, desk]
-          description: "`external` sessions cannot be closed through v1."
+          enum: [launcher, desk, external]
     SettingsRequest:
       type: object
       additionalProperties: false
@@ -537,6 +603,30 @@ components:
       properties:
         fork: {type: boolean}
         worktree: {type: boolean}
+    Roots:
+      type: object
+      required: [roots, offered]
+      properties:
+        roots:
+          type: array
+          description: The roots in use. One whose folder is away is left out.
+          items: {$ref: "#/components/schemas/Root"}
+        offered:
+          type: array
+          description: The `path` of every folder `addRoot` takes now, sorted.
+          items: {type: string}
+    Root:
+      type: object
+      required: [path, removable]
+      properties:
+        path: {type: string, description: Absolute. Its last part is the group its projects are listed under, example: /srv/work}
+        removable: {type: boolean, description: False for one that is set on the computer.}
+    NewRoot:
+      type: object
+      additionalProperties: false
+      required: [path]
+      properties:
+        path: {type: string, minLength: 1, maxLength: 4096, description: "One of `Roots.offered`, exactly as listed."}
     NewProject:
       type: object
       additionalProperties: false

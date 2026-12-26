@@ -247,7 +247,7 @@ func TestV1LaunchStop(t *testing.T) {
 	wantCode(t, launch(`{"model":"claude-opus-5-6"}`), 400)
 	wantCode(t, launch(`not json`), 400)
 	wantCode(t, launch(`{"project":"nope"}`), 404)
-	wantCode(t, w.do("POST", "/stop", `{"project":"alpha","kind":"external"}`), 400)
+	wantCode(t, w.do("POST", "/stop", `{"project":"alpha","kind":"remote"}`), 400)
 	wantCode(t, w.do("POST", "/stop", `{"project":"alpha"}`), 400)
 
 	r := launch(`{"project":"doomed"}`)

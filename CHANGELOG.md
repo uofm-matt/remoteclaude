@@ -2,6 +2,12 @@
 
 Human-facing chronological record; newest first. One entry per change — what and why.
 
+## 2026-12-26
+
+- The app can close a session that was started some other way (`external`), after asking. Why: only the old web page could, and that page is to stop answering on the network. Before each signal the Go server now compares the process's start time with the one its scan saw, for desk sessions too, because a process id is used again and the wrong process could have been killed. The Python launcher still goes by the id alone.
+- The app can add and remove project folders (roots): `GET`, `POST` and `DELETE /api/v1/roots`. Why: as above, and nothing could remove one before. `RC_ROOT_PARENTS`, a new setting of `install.sh`, names the parent folders on the computer. The server offers only what is right inside them and takes only what it offered, so a token cannot be used to look around the disk. Without the setting nothing is offered.
+- `api/login.md`, a design for signing a phone in with Google instead of pasting a token. Nothing is built. Why: asked for, together with where settings should live. It keeps them on the computer they describe, and says why.
+
 ## 2026-12-25
 
 - Bug hunt, the installer and the scripts. The tests for them are in `tests/test_install.py`, `test_hooks.py` and `test_sideload.py`.

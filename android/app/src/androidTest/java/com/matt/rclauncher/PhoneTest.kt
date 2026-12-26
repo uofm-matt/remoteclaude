@@ -267,6 +267,24 @@ class PhoneTest {
         waitFor(hasText("Pair this phone"))
     }
 
+    @Test fun aProjectFolderComesAndGoes() {
+        app.pair(pairing)
+        open()
+        tap(hasText("settings"))
+        tap(hasText("Project folders", substring = true))
+        tap(hasContentDescription("Add ", substring = true))
+        waitFor(hasContentDescription("Remove ", substring = true) and isEnabled())
+        picture("6-folders")
+        tap(hasText("Done"))
+        waitFor(hasText("extra/delta"))
+        tap(hasText("settings"))
+        tap(hasText("Project folders", substring = true))
+        tap(hasContentDescription("Remove ", substring = true))
+        waitFor(hasContentDescription("Add ", substring = true))
+        tap(hasText("Done"))
+        waitForNo(hasText("extra/delta"))
+    }
+
     @Test fun aFileComesDownAndOpensFromDownloads() {
         app.pair(pairing)
         open()

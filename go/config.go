@@ -30,7 +30,7 @@ type Config struct {
 	ClaudeBin    string
 	Model        string // RC_MODEL pin
 	Groups       map[string]bool
-	ExtraRoots   []string // RC_PROJECT_ROOTS
+	RootParents  []string // RC_ROOT_PARENTS: v1 may add and remove the folders in these as roots
 	Home         string
 }
 
@@ -82,6 +82,9 @@ func loadConfig() *Config {
 		Model:        os.Getenv("RC_MODEL"),
 		Groups:       map[string]bool{},
 		Home:         home,
+	}
+	for _, p := range splitPaths(os.Getenv("RC_ROOT_PARENTS")) {
+		c.RootParents = append(c.RootParents, realDir(p))
 	}
 	c.Port = envInt("RC_LAUNCHER_PORT", 8787)
 	c.TLSPort = envInt("RC_TLS_PORT", 8788)

@@ -7,12 +7,9 @@ projects, starts and closes sessions, creates projects, and moves files to and f
 It needs the Go server with a certificate (`./install.sh --https`, see `RUNBOOK.md`). It does
 not talk to the Python launcher, whose web page stays as it is for browsers.
 
-The web page can do two things the app cannot, because v1 leaves them out on purpose: add a
-project root, and close a session that was started some other way (`external`).
-
 ## What is where
 
-- `Server.kt`: the ten requests. `Pairing.kt`, `PairingStore.kt`: the address and the device
+- `Server.kt`: the thirteen requests. `Pairing.kt`, `PairingStore.kt`: the address and the device
   token, which is encrypted with a key that never leaves the phone's Keystore.
 - `PhoneTls.kt`: TLS by the Conscrypt in the app, because the one in today's phones does not
   offer the post-quantum key exchange X25519MLKEM768. Android's own trust rules still decide
