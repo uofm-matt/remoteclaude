@@ -24,7 +24,8 @@ func claudeNamed(t *testing.T) string {
 // started itself.
 func claudeLike(t *testing.T, dir, script string) (pid int, gone chan struct{}) {
 	t.Helper()
-	cmd := exec.Command("/bin/sh", "-c", `"$0" -c "$1" <&0 & echo $!; wait`, claudeNamed(t), script)
+	// through 3, because sh gives what it runs in the background an empty stdin
+	cmd := exec.Command("/bin/sh", "-c", `exec 3<&0; "$0" -c "$1" <&3 & echo $!; wait`, claudeNamed(t), script)
 	cmd.Dir = dir
 	in, err := cmd.StdinPipe()
 	if err != nil {
