@@ -156,11 +156,29 @@ class Transport(V1Case):
             with self.assertRaises(ssl.SSLError):
                 ctx.wrap_socket(raw, server_hostname="127.0.0.1")
 
-    def test_the_old_routes_answer_on_the_https_port_too(self):
+    def test_the_old_routes_are_not_on_the_https_port(self):
+        (self.world.share / "stays.txt").write_text("stays")
+        for method, path in (
+            ("GET", "/"),
+            ("GET", f"/status?json=1&token={TOKEN}"),
+            ("GET", "/files/stays.txt"),
+            ("HEAD", "/files/stays.txt"),
+            ("PUT", "/files/new.txt"),
+            ("DELETE", "/files/stays.txt"),
+        ):
+            with self.subTest(method=method, path=path):
+                conn = self.world.connect_tls()
+                self.addCleanup(conn.close)
+                body = b"x" if method == "PUT" else None
+                conn.request(method, path, body, headers=spec.COOKIE)
+                self.assertEqual(conn.getresponse().status, 404)
+        there = {p.name for p in self.world.share.iterdir()}
+        self.assertIn("stays.txt", there)
+        self.assertNotIn("new.txt", there)
         conn = self.world.connect_tls()
-        conn.request("GET", "/status?json=1", headers=spec.COOKIE)
+        self.addCleanup(conn.close)
+        conn.request("GET", "/version")
         self.assertEqual(conn.getresponse().status, 200)
-        conn.close()
 
 
 class Access(V1Case):
