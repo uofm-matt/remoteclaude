@@ -162,32 +162,14 @@ func (s *Server) v1Stop(w http.ResponseWriter, r *http.Request, q url.Values) {
 	}
 	unlock := s.lockProject(proj)
 	defer unlock()
-	if kind == "external" {
-		if own := s.launcherIn(proj); own != "" && own != proj {
-			s.problem(w, r, 409, "the launcher started that session, for "+own+", which is the same folder", false)
-			return
-		}
-	}
 	changed, left := s.v1StopKind(proj, kind)
 	if left {
 		logEvent("stop", proj, kind+" failed")
-		s.problem(w, r, 409, "it is still running after an interrupt and a kill", false)
+		s.problem(w, r, 409, "it is still running: a kill did not end it, or the launcher started it for another project in the same folder", false)
 		return
 	}
 	logEvent("stop", proj, kind)
 	s.v1Result(w, proj, changed)
-}
-
-// launcherIn is the project whose launcher session is live in proj's folder, or empty. It can be
-// another one, when a link makes one folder two projects.
-func (s *Server) launcherIn(proj string) string {
-	dir := realDir(s.projectDir(proj))
-	for p := range s.runningSessions() {
-		if realDir(s.projectDir(p)) == dir {
-			return p
-		}
-	}
-	return ""
 }
 
 // v1StopKind closes the one kind of session. changed is true if something was closed; left

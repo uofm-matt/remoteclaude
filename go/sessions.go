@@ -468,6 +468,10 @@ func (s *Server) deskStop(proj string) (string, string) {
 
 func (s *Server) pidStop(proj string, kind int, event string) (string, string) {
 	procs := s.sessionProcs(proj, kind)
+	// after the scan, so a session started meanwhile is known. A link can make one folder two
+	// projects, and then the other one's session is in this folder too.
+	panes := s.launcherPanes()
+	procs = slices.DeleteFunc(procs, func(p claudeProc) bool { return panes[strconv.Itoa(p.pid)] || panes[p.parent] })
 	killProcs(procs)
 	if len(procs) > 0 {
 		names := make([]string, len(procs))

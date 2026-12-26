@@ -26,6 +26,7 @@ const (
 
 type claudeProc struct {
 	pid     int
+	parent  string
 	started string // as ps says it: with the pid it names one process, for a pid is used again
 	cwd     string
 	kind    int // kindDesk, kindRemote, or kindUnknown when ps would not say
@@ -152,13 +153,13 @@ func procCwds(pids []string) map[string]string {
 func scanClaudes() []claudeProc {
 	me := strconv.Itoa(os.Getpid())
 	var pids []string
-	started := map[string]string{}
+	parent, started := map[string]string{}, map[string]string{}
 	for _, ln := range strings.Split(psInC("-A", "-ww", "-o", "pid=", "-o", "ppid=", "-o", "lstart=", "-o", "comm="), "\n") {
 		f := splitWS(ln, 8)
 		// ppid: our own `claude auth status` probe is not a session
 		if len(f) == 8 && f[1] != me && filepath.Base(strings.TrimSpace(f[7])) == "claude" {
 			pids = append(pids, f[0])
-			started[f[0]] = strings.Join(f[2:7], " ")
+			parent[f[0]], started[f[0]] = f[1], strings.Join(f[2:7], " ")
 		}
 	}
 	if len(pids) == 0 {
@@ -189,7 +190,7 @@ func scanClaudes() []claudeProc {
 				kind = kindRemote
 			}
 		}
-		out = append(out, claudeProc{n, started[pid], cwd, kind})
+		out = append(out, claudeProc{n, parent[pid], started[pid], cwd, kind})
 	}
 	return out
 }
@@ -254,7 +255,8 @@ func processAlive(pid int) bool {
 	return syscall.Kill(pid, 0) != syscall.ESRCH
 }
 
-// signalSame sends sig to each process that is still the one the scan saw, and returns those.
+// signalSame sends sig to each process that is still the one the scan saw, and returns those it
+// reached.
 // An id that changes hands between ps and the signal still gets it: macOS has no way around that.
 func signalSame(procs []claudeProc, sig syscall.Signal) []claudeProc {
 	if len(procs) == 0 {
@@ -272,8 +274,7 @@ func signalSame(procs []claudeProc, sig syscall.Signal) []claudeProc {
 	}
 	var same []claudeProc
 	for i, p := range procs {
-		if p.started != "" && now[pids[i]] == p.started {
-			_ = syscall.Kill(p.pid, sig)
+		if p.started != "" && now[pids[i]] == p.started && syscall.Kill(p.pid, sig) == nil {
 			same = append(same, p)
 		}
 	}
