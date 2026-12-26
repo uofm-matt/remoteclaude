@@ -135,6 +135,7 @@ case "$NOTIFY_URL" in ""|http://?*|https://?*) ;; *) echo "!! RC_NOTIFY_URL is $
 case "$PORT" in ""|*[!0-9]*|??????*) PORT_OK="" ;; *) [ "$PORT" -ge 1 ] && [ "$PORT" -le 65535 ] && PORT_OK=1 || PORT_OK="" ;; esac
 [ -n "$PORT_OK" ] || { echo "!! RC_LAUNCHER_PORT has to be a number from 1 to 65535"; exit 1; }
 PORT=$((10#$PORT))  # 08789 is 8789 too
+case "$BIND" in *:*) echo "!! RC_LAUNCHER_BIND is $BIND, and the launcher listens on IPv4 only"; exit 1 ;; esac
 case "$BIND$PROJECTS_PARENT$SHARE_DIR$RESUME$SPAWN$PROJECT_GROUPS$ROOTS$ROOT_PARENTS$SNAPSHOT$CLAUDE_BIN$TMUX_BIN$NOTIFY_URL$MODEL" in
   *$'\n'*) echo "!! every RC_* setting has to be one line"; exit 1 ;;  # the rest would be lines of the unit file
 esac
@@ -317,11 +318,11 @@ case "$OS" in
 esac
 echo
 case "$BIND" in
-  ""|127.*|localhost|::1)
+  ""|127.*|localhost)
     PAGE="http://localhost:${PORT}"
     echo "==> launcher loaded. Its page is on this computer only; a phone uses the app (RUNBOOK.md):" ;;
   *)
-    case "$BIND" in 0.0.0.0|::) PAGE="http://${IP}:${PORT}" ;; *) PAGE="http://${BIND}:${PORT}" ;; esac
+    case "$BIND" in 0.0.0.0) PAGE="http://${IP}:${PORT}" ;; *) PAGE="http://${BIND}:${PORT}" ;; esac
     echo "==> launcher loaded. Bookmark / Add-to-Home-Screen on your phone:" ;;
 esac
 echo "    ${PAGE}/?token=<token>     (token: cat $TOKEN_FILE)"

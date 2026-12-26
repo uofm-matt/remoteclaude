@@ -189,6 +189,13 @@ exec "{sys.executable}" "$@"
             self.assertIn("RC_LAUNCHER_PORT", done.stdout)
         self.assertFalse(self.calls.exists())
 
+    def test_an_ipv6_address_is_refused(self):
+        for bind in ("::", "::1", "fd00::1"):
+            done = self._run("install.sh", RC_LAUNCHER_BIND=bind)
+            self.assertEqual(done.returncode, 1, bind)
+            self.assertIn("RC_LAUNCHER_BIND", done.stdout + done.stderr)
+            self.assertFalse((self.home / ".config/rc-launcher/token").exists())
+
     @unittest.skipUnless(DARWIN, "launchd plists")
     def test_a_port_of_the_https_service_is_refused(self):
         self._https_ready()
