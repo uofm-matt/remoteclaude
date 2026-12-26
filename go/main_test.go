@@ -29,7 +29,7 @@ func program(t *testing.T, home, tlsPort string, args ...string) *exec.Cmd {
 	}
 	cmd := exec.Command(os.Args[0], args...)
 	cmd.Env = []string{
-		"RC_TEST_MAIN=1", "HOME=" + home, "PATH=" + os.Getenv("PATH"), "RC_LAUNCHER_BIND=127.0.0.1", "RC_LAUNCHER_PORT=0",
+		"RC_TEST_MAIN=1", "HOME=" + home, "PATH=" + os.Getenv("PATH"), "RC_TLS_BIND=127.0.0.1", "RC_LAUNCHER_PORT=0",
 		"RC_TLS_PORT=" + tlsPort, "RC_LAUNCHER_TOKEN_FILE=" + token, "RC_TLS_DIR=" + filepath.Join(home, "tls"),
 		"RC_PROJECTS_PARENT=" + home, "RC_SHARE_DIR=" + home, "RC_STATE_DIR=" + home,
 	}

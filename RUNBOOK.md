@@ -23,7 +23,7 @@ Tailscale.
   it from there. Because it launched in the project root, it loads that project's
   `CLAUDE.md`, `.claude/` settings and project MCP exactly like the VS Code
   extension does.
-- The phone reaches the launcher at the Mac's LAN IP (`<mac-lan-ip>:8787`)
+- The phone's app reaches the Go server at the Mac's LAN IP (`<mac-lan-ip>:8788`, HTTPS)
   through the **Tailscale subnet route on your router** — the Mac itself needs no
   Tailscale. The Claude app reaches the RC sessions over Anthropic's own relay,
   so that path needs nothing from you.
@@ -39,9 +39,9 @@ This is the whole Mac-side footprint. Take the network items to ops-notes.
 
 | Piece | What | State |
 |---|---|---|
-| `rc_launcher.py` + `com.matt.rc-launcher` LaunchAgent | always-on web server, one cheap process, binds `0.0.0.0:8787`, token-guarded | installed by `install.sh` |
+| `rc_launcher.py` + `com.matt.rc-launcher` LaunchAgent | always-on web server, one cheap process, binds `127.0.0.1:8787`, token-guarded | installed by `install.sh` |
 | `rc_healthcheck.py` + `com.matt.rc-healthcheck` LaunchAgent | health watchdog, every 30 min: `claude auth status` (login), free space (< 5 GiB alert), and a `/version` GET (launcher wedged/down); notifies on any | installed by `install.sh` |
-| `rcgo` (built from `go/`) + `com.matt.rc-https` LaunchAgent | the Go server, for the Android app over HTTPS on `8788`; same token, projects, sessions and share as the launcher. It opens plain `8789` too | `./install.sh --https` |
+| `rcgo` (built from `go/`) + `com.matt.rc-https` LaunchAgent | the Go server, for the Android app over HTTPS on `8788`; same projects, sessions and share as the launcher. It opens plain `8789` too, on the Mac only | `./install.sh --https` |
 | `tmux` | holds each launched RC session | `brew install tmux` (was missing) |
 | `claude` binary | `~/.local/bin/claude` v2.1.258, logged in once via `/login` so the OAuth token is cached | present; confirm login |
 | `pmset` | `autorestart 1`, `sleep 0`, `disksleep 0` so it powers back on and stays awake | manual (sudo) |
@@ -83,7 +83,7 @@ redirect `PARENT` or `SHARE` once and have every module follow.
 
 ## Ops-notes (network side — not the Mac)
 
-- **DHCP reservation** for the Mac (`<mac-lan-ip>`) so the bookmarked URL stays
+- **DHCP reservation** for the Mac (`<mac-lan-ip>`) so the address in the app stays
   valid.
 - **Tailnet subnet route**: the router advertises `<lan-subnet>`, route approved
   in the tailnet admin.
@@ -110,8 +110,13 @@ sudo pmset -a autorestart 1 sleep 0 disksleep 0
 System Settings → Users & Groups → temporary auto-login; optionally General →
 Sharing → Remote Login.
 
-On the phone: open `http://<mac-lan-ip>:8787/?token=<token>` (the install
-script prints the address, with `<token>` where the token goes), then **Add to Home Screen**.
+The page is at `http://localhost:8787/?token=<token>`, on this computer only. The phone uses the
+Android app, below.
+
+Without the app, `RC_LAUNCHER_BIND=0.0.0.0 ./install.sh` puts the page on the network, and the
+install script prints the address for the phone. Open it there, then **Add to Home Screen**. The
+token opens everything and then crosses your network in plain HTTP. A re-run keeps the setting;
+`RC_LAUNCHER_BIND= ./install.sh` takes the page off again.
 
 ### HTTPS for the Android app (macOS)
 
@@ -316,8 +321,8 @@ that lands outside `~/rc-share`, including symlinks that point out of it.
   mount. **Copy, don't symlink** anything you want to see on the web — a symlink pointing
   back into a project resolves outside the share and is refused over HTTP by design (it
   would work over SMB, but not both). See the global CLAUDE.md "rc file share" note.
-- **Browse from the phone.** Tap **files** in the launcher header, or open
-  `http://<mac-lan-ip>:8787/files`. Folders drill in; files stream (PDFs and images
+- **Browse on the Mac.** Tap **files** in the launcher header, or open
+  `http://localhost:8787/files`. Folders drill in; files stream (PDFs and images
   preview inline, everything else downloads). Upload with the **+ upload** button
   (multiple files at once); they PUT into the folder you're viewing. **Long-press** a
   file to delete it (asks first). The Android app has its own files screen, over v1.

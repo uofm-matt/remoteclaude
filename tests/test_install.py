@@ -130,6 +130,18 @@ class InstallTest(unittest.TestCase):
         self._run("install.sh", RC_SNAPSHOT="")
         self.assertEqual(self._launcher_env()["RC_SNAPSHOT"], "")
 
+    def test_the_page_is_on_the_network_only_when_asked_for(self):
+        done = self._run("install.sh")
+        self.assertEqual(self._launcher_env()["RC_LAUNCHER_BIND"], "127.0.0.1")
+        self.assertIn("http://localhost:8787/?token=", done.stdout)
+        self.assertNotRegex(done.stdout, r"http://(?!localhost)")
+        for given in ({"RC_LAUNCHER_BIND": "0.0.0.0"}, {}):  # and a re-run keeps it
+            done = self._run("install.sh", **given)
+            self.assertEqual(self._launcher_env()["RC_LAUNCHER_BIND"], "0.0.0.0")
+            self.assertNotIn("http://localhost", done.stdout)
+        done = self._run("install.sh", RC_LAUNCHER_BIND="")
+        self.assertIn("http://localhost:8787/?token=", done.stdout)
+
     def test_a_first_install_uses_the_defaults(self):
         self._run("install.sh")
         env = self._launcher_env()
@@ -316,7 +328,7 @@ exec "{sys.executable}" "$@"
         self.assertNotIn("enable-linger", self._run("install.sh").stdout)
         self._stub("loginctl", "exit 1\n")
         self._stub("hostname", "exit 1\n")  # as on a host whose hostname has no -I
-        done = self._run("install.sh")
+        done = self._run("install.sh", RC_LAUNCHER_BIND="0.0.0.0")
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("sudo loginctl enable-linger", done.stdout)
         self.assertIn("http://<host-ip>:8787", done.stdout)

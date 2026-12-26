@@ -11,8 +11,8 @@ import (
 	"strings"
 )
 
-// v1 is the API of api/v1.yaml, under /api/v1. It answers on the HTTPS port only; the old routes
-// answer on both ports. It has its own credential (a device token in Authorization: Bearer,
+// v1 is the API of api/v1.yaml, under /api/v1. It answers on the HTTPS port only, and the old
+// routes on the plain one only. It has its own credential (a device token in Authorization: Bearer,
 // never a cookie or a query value) and its own answers: 2xx means it is as asked, anything else
 // is a Problem with a detail.
 // This file owns the router, the token check and the helpers every handler shares; the

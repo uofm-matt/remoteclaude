@@ -19,9 +19,10 @@ type Config struct {
 	SettingsFile string
 	Token        string
 	Port         int
-	TLSPort      int    // RC_TLS_PORT
-	TLSDir       string // RC_TLS_DIR
-	Bind         string
+	TLSPort      int     // RC_TLS_PORT
+	TLSDir       string  // RC_TLS_DIR
+	Bind         string  // RC_LAUNCHER_BIND, for the old pages
+	TLSBind      string  // RC_TLS_BIND, for v1
 	StopWait     float64 // seconds
 	GitTTL       float64
 	DeskTTL      float64
@@ -72,7 +73,8 @@ func loadConfig() *Config {
 		RootsFile:    expand(env("RC_LAUNCHER_ROOTS_FILE", "~/.config/rc-launcher/roots.json")),
 		SettingsFile: expand(env("RC_LAUNCHER_SETTINGS_FILE", "~/.config/rc-launcher/settings.json")),
 		StateDir:     expand(env("RC_STATE_DIR", filepath.Join(home, ".cache", "rc-state"))),
-		Bind:         env("RC_LAUNCHER_BIND", "0.0.0.0"),
+		Bind:         cmp.Or(os.Getenv("RC_LAUNCHER_BIND"), "127.0.0.1"),
+		TLSBind:      cmp.Or(os.Getenv("RC_TLS_BIND"), "0.0.0.0"),
 		StopWait:     envFloat("RC_STOP_WAIT", 5),
 		GitTTL:       envFloat("RC_GIT_TTL", 30),
 		DeskTTL:      envFloat("RC_DESK_TTL", 10),
