@@ -1,8 +1,7 @@
 # Signing in with Google instead of pasting a token
 
-Proposed 2026-12-26. Step 0 is done and Google answers as this design needs. The rest is not
-built. `README.md` beside this file holds the decisions that stand today. This would change two of
-them: "no route makes a token", and pairing over HTTP being left out.
+Proposed 2026-12-26. Step 0 is done and Google answers as this design needs. Step 1, the server, is
+built. The app's part is not, so a phone still pairs by pasting a token.
 
 ## The idea
 
@@ -107,7 +106,7 @@ own.
 A scratch copy of `go/` with the three calls and `rcgo token` on the lock: 415 lines in two new
 files, the standard library only. The existing Go tests pass with it. Its own tests refuse twelve
 kinds of forged or misused sign-in, and with each of ten guards taken out in turn a test fails.
-`Status.token_expires_at` and `rcgo google set` are not in it, nor is anything of the app.
+Step 1 is that copy, with `Status.token_expires_at` and `rcgo google set` added.
 
 Two earlier versions were broken by reviewers, and the attacks are now tests:
 
@@ -151,9 +150,9 @@ Two earlier versions were broken by reviewers, and the attacks are now tests:
 0. **One real sign-in first.** Done 2026-12-26, see "What was tried". The app itself has its own
    Android client in the same project, because a client is for one package name. Google asks for the
    APK's signing SHA-1, which `apksigner verify --print-certs` prints.
-1. **Server.** End dates; the file lock; the three calls; `Status.token_expires_at`; `rcgo google
+1. **Server.** Built 2026-12-26. End dates; the file lock; the three calls; `Status.token_expires_at`; `rcgo google
    set`. The contract suite signs with a test key, which the server takes only on a loopback
-   address. Its own device entries are dated 2026-01-01 and need today's date.
+   address.
 2. **App.** The button, with pasting below it; "Sign in again", which keeps queued transfers; a
    release build signed with the same key. New libraries: `androidx.credentials` 1.6.0 with its
    Play services part, and `googleid` 1.2.1. `gradle/verification-metadata.xml` has to be written

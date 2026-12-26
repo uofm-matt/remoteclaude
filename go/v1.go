@@ -17,7 +17,7 @@ import (
 // is a Problem with a detail.
 // This file owns the router, the token check and the helpers every handler shares; the
 // handlers are in v1_status.go, v1_launcher.go (launch, stop, projects, settings), v1_roots.go,
-// v1_files.go (folder, file) and v1_upload.go.
+// v1_files.go (folder, file), v1_upload.go and pairing.go.
 
 const v1Prefix = "/api/v1"
 
@@ -29,19 +29,22 @@ type v1Handler func(s *Server, w http.ResponseWriter, r *http.Request, q url.Val
 
 // v1Routes maps "METHOD /path" to its handler. A path that exists with another method is 405.
 var v1Routes = map[string]v1Handler{
-	"GET /status":    (*Server).v1Status,
-	"POST /launch":   (*Server).v1Launch,
-	"POST /stop":     (*Server).v1Stop,
-	"POST /projects": (*Server).v1CreateProject,
-	"PUT /settings":  (*Server).v1PutSettings,
-	"GET /roots":     (*Server).v1Roots,
-	"POST /roots":    (*Server).v1AddRoot,
-	"DELETE /roots":  (*Server).v1RemoveRoot,
-	"GET /folder":    (*Server).v1Folder,
-	"GET /file":      (*Server).v1Download,
-	"DELETE /file":   (*Server).v1Delete,
-	"GET /upload":    (*Server).v1GetUpload,
-	"PUT /upload":    (*Server).v1PutUpload,
+	"GET /status":     (*Server).v1Status,
+	"POST /launch":    (*Server).v1Launch,
+	"POST /stop":      (*Server).v1Stop,
+	"POST /projects":  (*Server).v1CreateProject,
+	"PUT /settings":   (*Server).v1PutSettings,
+	"GET /roots":      (*Server).v1Roots,
+	"POST /roots":     (*Server).v1AddRoot,
+	"DELETE /roots":   (*Server).v1RemoveRoot,
+	"GET /folder":     (*Server).v1Folder,
+	"GET /file":       (*Server).v1Download,
+	"DELETE /file":    (*Server).v1Delete,
+	"GET /upload":     (*Server).v1GetUpload,
+	"PUT /upload":     (*Server).v1PutUpload,
+	"GET /pairing":    (*Server).v1Challenge,
+	"POST /pairing":   (*Server).v1Pair,
+	"DELETE /pairing": (*Server).v1Unpair,
 }
 
 func (s *Server) serveV1(w http.ResponseWriter, r *http.Request) {
@@ -51,7 +54,7 @@ func (s *Server) serveV1(w http.ResponseWriter, r *http.Request) {
 		s.problem(w, r, http.StatusForbidden, "this API is served over HTTPS only", hasBody)
 		return
 	}
-	if !s.deviceFor(bearer(r)) {
+	if tok := bearer(r); !s.deviceFor(tok) && !s.mayPair(r, tok) {
 		w.Header().Set("WWW-Authenticate", "Bearer")
 		s.problem(w, r, http.StatusUnauthorized, "no valid device token", hasBody)
 		return

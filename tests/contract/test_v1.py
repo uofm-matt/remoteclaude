@@ -26,6 +26,7 @@ if missing := [m for m in NEEDS if not importlib.util.find_spec(m)]:
     raise unittest.SkipTest(f"needs {', '.join(missing)}")
 
 from tests.contract import spec
+from tests.contract.pairing import GoogleAwayRules, PairingRules
 from tests.contract.world import DEVICE_TOKEN, OTHER_DEVICE_TOKEN, TOKEN, World
 
 ROOT = os.geteuid() == 0
@@ -287,6 +288,7 @@ class Access(V1Case):
             ("PATCH", "/file"),
             ("POST", "/upload"),
             ("DELETE", "/upload"),
+            ("PUT", "/pairing"),
         ):
             with self.subTest(method=method, path=path):
                 body = dumps({"project": "alpha", "name": "x", "fork": True})
@@ -335,6 +337,9 @@ class Access(V1Case):
             ("DELETE", "/file", None),
             ("GET", "/upload", None),
             ("PUT", "/upload", b"x"),
+            ("GET", "/pairing", None),
+            ("POST", "/pairing", dumps({"name": "x"})),
+            ("DELETE", "/pairing", None),
         ):
             query = {"bogus": "1"}
             if path in ("/file", "/upload") or (method, path) == ("DELETE", "/roots"):
@@ -1456,6 +1461,14 @@ class Uploads(V1Case):
 
     def test_the_longest_key_is_fine(self):
         self.assertEqual(self.where("k.bin", key="é" * 200)["received"], 0)
+
+
+class Pairing(PairingRules, V1Case):
+    pass
+
+
+class PairingWithGoogleAway(GoogleAwayRules, V1Case):
+    pass
 
 
 class WholeDocument(unittest.TestCase):

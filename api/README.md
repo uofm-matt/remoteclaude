@@ -53,6 +53,9 @@ rcgo token list
 rcgo token revoke ID
 ```
 
+A token ends 90 days after it was made. A phone can also get one by signing in with Google, once
+`rcgo google set` has been run (`login.md`, and RUNBOOK, "Signing a phone in with Google").
+
 ## Testing a server against `current.yaml` and `v1.yaml`
 
 ```
@@ -71,7 +74,8 @@ To test another server, such as a Go one, name its command:
 RC_CONTRACT_CMD="/path/to/server --flag" uv run ...
 ```
 
-That server has to read the `RC_*` variables `world.py` sets, serve in the foreground, and
+`RC_GOOGLE_KEYS_URL` is one of them: the tests sign with a key of their own, and a server takes it
+from a loopback address only. That server has to read the `RC_*` variables `world.py` sets, serve in the foreground, and
 drive the same `tmux` and `claude`. For v1 it serves HTTPS on `RC_TLS_PORT` with the certificate and
 key in `RC_TLS_DIR/server.pem`: TLS 1.3 and HTTP/1.1 only, reading the file again when it is replaced.
 Everything else about it is free.
@@ -95,9 +99,11 @@ failed launch is a 200.
 **One token per device, in `Authorization: Bearer`.** Never a cookie or an address. A web page
 cannot send it, it does not land in logs, and one phone can be revoked alone. A command on the
 computer makes, lists and revokes them, and the server keeps only a hash in a 0600 file it
-reads on each request. No route makes a token, but a session a token starts runs as the user and can run that
-command, so a stolen token can end up minting another. There are no lesser scopes: any token
-starts sessions, which run code. A revoked token stops working at the next request.
+reads on each request. No route makes a token. `finishPairing` turns on one the phone made, for the
+owner's Google sign-in on the home network and nobody else. A session a token starts runs as the
+user and can run that command, so a stolen token can end up minting another. There are no lesser
+scopes: any token starts sessions, which run code. Every token ends after 90 days, and a revoked one
+stops working at the next request.
 
 **A stop names what it closes.** `kind` is required, so a desk session is only closed by a
 request that says `desk`.
@@ -118,9 +124,8 @@ the name.
 **OpenAPI 3.0.3, not 3.1.** The Kotlin generator calls 3.1 beta, and with 3.1's own form for
 raw bytes it drops the file argument without a warning. v1 uses nothing newer.
 
-Left out, because no screen needs them yet: pairing over HTTP, a device list, error codes,
-ETags, server-sent events, scopes. All but the first two can come later without breaking a
-client. Byte ranges are also left out, so a download that drops starts again. That is wrong for
+Left out, because no screen needs them yet: a device list, error codes, ETags, server-sent
+events, scopes. All but the first can come later without breaking a client. Byte ranges are also left out, so a download that drops starts again. That is wrong for
 multi-gigabyte files on a bad link. Adding Range later means a `Last-Modified` or ETag check,
 which `downloadFile` already carries the first of.
 
@@ -137,6 +142,7 @@ which `downloadFile` already carries the first of.
 | `GET /files/<folder>`, a page | `GET /folder` |
 | `GET`, `DELETE /files/<file>` | `GET`, `DELETE /file` |
 | `HEAD`, `PUT /files/<file>` with `X-Rc-*` | `GET`, `PUT /upload` |
+| `rcgo token new` on the computer | the same, or `GET` and `POST /pairing`; `DELETE /pairing` ends the token that asks |
 | `GET /version` | stays as it is, for the watchdog |
 
 ## Growing v1

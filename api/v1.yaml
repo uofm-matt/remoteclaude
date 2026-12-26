@@ -21,7 +21,8 @@ info:
       `sendUpload` and a 502, 503 or 504 from a proxy.
     - A 500 is a bug in the server, so it is not listed. A body that is not a Problem did not
       come from an operation here: with a valid token the path or method is unknown, or a proxy
-      answered. Without one, every path is a 401. HEAD and OPTIONS are a 405, and no answer
+      answered. Without one, every path is a 401, except that `startPairing` and `finishPairing`
+      also take a new token. HEAD and OPTIONS are a 405, and no answer
       carries a CORS header.
     - A status an operation does not list is a failure that is not retried, except a 502, 503
       or 504. No operation honors Range, so a 206 or a 416 never comes.
@@ -40,8 +41,8 @@ info:
     - GET changes nothing.
     - Wait 30 seconds for an answer. Starting and closing a session take several.
     - A token runs code on the computer, and a session it starts can make more tokens. There
-      are no lesser tokens. A revoked token stops working at the next request. One already
-      sending a body finishes that request.
+      are no lesser tokens. A token ends 90 days after it was made, or when it is revoked, and
+      then stops working at the next request. One already sending a body finishes that request.
 servers:
   - url: /api/v1
 security:
@@ -49,6 +50,8 @@ security:
 tags:
   - name: launcher
     description: Projects, sessions and settings.
+  - name: pairing
+    description: A device token by signing in with Google.
   - name: files
     description: The file share, except its bytes.
   - name: bytes
@@ -255,6 +258,76 @@ paths:
             application/problem+json:
               schema: {$ref: "#/components/schemas/Problem"}
         "507": {$ref: "#/components/responses/NotStored"}
+  /pairing:
+    get:
+      tags: [pairing]
+      operationId: startPairing
+      summary: A challenge for signing in with Google
+      description: |
+        The client makes its own device token, `rcd_` and 32 random bytes in base64url without
+        padding, and shows it here and in `finishPairing` as the bearer. No other operation takes
+        it before that has answered 204. Asking stores nothing.
+
+        The nonce for Google is `base64url(SHA-256(cert + "\n" + challenge + "\n" + token))`
+        without padding, where `cert` and `token` are the SHA-256, in lowercase hex, of the
+        certificate the server showed (DER) and of the device token.
+      responses:
+        "200":
+          description: Good for 5 minutes, and until the server restarts.
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/PairingStart"}
+        "400": {$ref: "#/components/responses/Invalid"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403": {$ref: "#/components/responses/NotAtHome"}
+        "404": {$ref: "#/components/responses/NoGoogle"}
+        "409":
+          description: The computer cannot reach Google now.
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+    post:
+      tags: [pairing]
+      operationId: finishPairing
+      summary: Make sure this token works
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/PairingRequest"}
+      responses:
+        "204":
+          description: |
+            It works. Also the answer when it already did, from anywhere, so this is safe to send
+            again.
+        "400": {$ref: "#/components/responses/Invalid"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "403":
+          description: |
+            Not a sign-in of this computer's owner for this token and this certificate, or not
+            from the home network.
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "404": {$ref: "#/components/responses/NoGoogle"}
+        "409":
+          description: |
+            Start again with a new token: the challenge is too old, the token has ended, the
+            computer cannot reach Google, or its clock is wrong.
+          content:
+            application/problem+json:
+              schema: {$ref: "#/components/schemas/Problem"}
+        "507": {$ref: "#/components/responses/NotStored"}
+    delete:
+      tags: [pairing]
+      operationId: endPairing
+      summary: Make sure this token never works again
+      responses:
+        "204":
+          description: It has ended, so the next request with it is a 401.
+        "400": {$ref: "#/components/responses/Invalid"}
+        "401": {$ref: "#/components/responses/Unauthorized"}
+        "507": {$ref: "#/components/responses/NotStored"}
   /folder:
     get:
       tags: [files]
@@ -433,7 +506,8 @@ components:
       scheme: bearer
       description: |
         One token per device, made and revoked by a command on the computer. The only
-        credential: a cookie or a token in the address counts as none. No route here makes one.
+        credential: a cookie or a token in the address counts as none. No route here makes one,
+        but `finishPairing` turns on one that the client made.
   parameters:
     FilePath:
       name: path
@@ -464,6 +538,19 @@ components:
         WWW-Authenticate:
           required: true
           schema: {type: string, enum: [Bearer]}
+      content:
+        application/problem+json:
+          schema: {$ref: "#/components/schemas/Problem"}
+    NotAtHome:
+      description: |
+        Not from the home network. The owner names on the computer which addresses that is.
+      content:
+        application/problem+json:
+          schema: {$ref: "#/components/schemas/Problem"}
+    NoGoogle:
+      description: |
+        Signing in with Google is not set up on this computer. Only a token that works is told so;
+        a new one gets the 401.
       content:
         application/problem+json:
           schema: {$ref: "#/components/schemas/Problem"}
@@ -509,6 +596,7 @@ components:
           minItems: 1
           items: {$ref: "#/components/schemas/Model"}
         default_model: {type: string, description: The `id` in `models` that a launch uses when it names none. Always one of them.}
+        token_expires_at: {type: string, format: date-time, description: "When the token that asks ends, in UTC. A server from before tokens ended leaves it out."}
         projects:
           type: array
           description: |
@@ -628,6 +716,20 @@ components:
       required: [path]
       properties:
         path: {type: string, minLength: 1, maxLength: 4096, description: "One of `Roots.offered`, exactly as listed."}
+    PairingStart:
+      type: object
+      required: [google_client_id, challenge]
+      properties:
+        google_client_id: {type: string, description: The server client id to ask Google for an ID token with.}
+        challenge: {type: string}
+    PairingRequest:
+      type: object
+      additionalProperties: false
+      required: [challenge, id_token, name]
+      properties:
+        challenge: {type: string, minLength: 1, maxLength: 200, description: "From `startPairing`, unchanged."}
+        id_token: {type: string, minLength: 1, maxLength: 8192, description: What Google answered.}
+        name: {type: string, minLength: 1, maxLength: 100, description: "For the owner's list of devices. No control characters.", example: phone}
     NewProject:
       type: object
       additionalProperties: false
