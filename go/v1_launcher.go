@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -150,8 +151,8 @@ func (s *Server) v1Stop(w http.ResponseWriter, r *http.Request, q url.Values) {
 	}
 	proj, ok := jsonString(b.Project, 511)
 	kind, _ := jsonString(b.Kind, 16)
-	if !ok || (kind != "launcher" && kind != "desk") {
-		s.problem(w, r, 400, "project is a string and kind is launcher or desk", false)
+	if !ok || !slices.Contains([]string{"launcher", "desk", "external"}, kind) {
+		s.problem(w, r, 400, "project is a string and kind is launcher, desk or external", false)
 		return
 	}
 	// a session outlives its project's folder, and must still be closable
@@ -164,7 +165,7 @@ func (s *Server) v1Stop(w http.ResponseWriter, r *http.Request, q url.Values) {
 	changed, left := s.v1StopKind(proj, kind)
 	if left {
 		logEvent("stop", proj, kind+" failed")
-		s.problem(w, r, 409, "it is still running after an interrupt and a kill", false)
+		s.problem(w, r, 409, "it is still running: a kill did not end it, or the launcher started it for another project in the same folder", false)
 		return
 	}
 	logEvent("stop", proj, kind)
@@ -187,11 +188,19 @@ func (s *Server) v1StopKind(proj, kind string) (changed, left bool) {
 		s.st().desk.invalidate()
 		return stopped, !stopped
 	}
-	status, _ := s.deskStop(proj)
-	// A process that survives its kill, or one whose kind ps would not say, still shows as desk.
+	remote := kind == "external"
+	var status string
+	if !remote {
+		status, _ = s.deskStop(proj)
+	} else if s.hasSession(sessionName(proj)) {
+		return false, false // what the scan would find is the launcher's own, and it stays
+	} else {
+		status, _ = s.pidStop(proj, kindRemote, "stopext")
+	}
+	// A process that survives its kill, or one whose kind ps would not say, still shows.
 	for range 10 {
 		s.st().desk.invalidate()
-		if !contains(s.badged(false), proj) {
+		if !contains(s.badged(remote), proj) {
 			return status == "stopped", false
 		}
 		time.Sleep(200 * time.Millisecond)

@@ -135,6 +135,19 @@ device token once. `rcgo token list` and `rcgo token revoke` need no restart.
   `~/Library/LaunchAgents`. The app has nothing to talk to then. `./uninstall.sh` unloads it with
   the rest and leaves `~/.local/bin/rcgo`.
 
+### More project folders from the phone
+
+The app can add and remove project roots, but only the folders right inside those you name here:
+
+```sh
+RC_ROOT_PARENTS=~/work ./install.sh && ./install.sh --https
+```
+
+Several go with commas or colons, so a path with either in it cannot be named. In the app: settings, Project folders. A folder's subfolders then show up
+as `<folder>/<project>`. Removing one only takes it off the list. Name a folder made for projects
+and not your home folder: listing it opens every folder in it, and macOS then asks about
+Documents and Downloads. Without the setting the app has nothing to offer.
+
 ## Daily use
 
 Tap the home-screen icon → type to filter → tap a project → switch to the Claude

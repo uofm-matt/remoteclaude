@@ -131,7 +131,7 @@ which `downloadFile` already carries the first of.
 | `GET /launch` | `POST /launch` |
 | `GET /stop`, `GET /stop?desk=1` | `POST /stop` with a `kind` |
 | `GET /create` | `POST /projects`, then `POST /launch` |
-| `GET /addroot` | not in v1, add roots on the computer |
+| `GET /addroot` | `GET`, `POST` and `DELETE /roots`, within the folders set on the computer |
 | `GET /settings` | `PUT /settings`, both switches at once |
 | `GET /files/<folder>`, a page | `GET /folder` |
 | `GET`, `DELETE /files/<file>` | `GET`, `DELETE /file` |
@@ -186,9 +186,12 @@ against the versions chosen before relying on them.
    has no post-quantum key exchange yet on current phones.
 6. Which models the picker shows. Recommended: every short name the server knows.
 7. Decided 2026-12-24: `/roots` is not in v1. A token holder could list folder names, git branch
-   and dirty state of any readable directory, and nothing removes a root. Roots are added on the
-   computer, as the RUNBOOK says.
+   and dirty state of any readable directory, and nothing removes a root. Changed 2026-12-26: it is,
+   for the folders right inside those named in `RC_ROOT_PARENTS`. The server offers them and takes
+   back only what it offered, so a client's own path is never looked at. It can remove what it
+   could add and nothing else. Without the setting there is nothing to add.
 8. Decided 2026-12-24: `external` cannot be stopped through v1. Closing one kills a process found by
-   scan, and a reused process id could be killed. It is still listed.
+   scan, and a reused process id could be killed. Changed 2026-12-26: it can. The Go server now
+   compares the process's start time with the one the scan saw before each signal, for `desk` too.
 9. Whether tokens get an optional `expires_at` before the first one is issued. Recommended. (The
    other half, plain HTTP, is settled by 2.)

@@ -4,8 +4,10 @@ import com.matt.rclauncher.api.infrastructure.OffsetDateTimeAdapter
 import com.matt.rclauncher.api.models.Folder
 import com.matt.rclauncher.api.models.LaunchRequest
 import com.matt.rclauncher.api.models.NewProject
+import com.matt.rclauncher.api.models.NewRoot
 import com.matt.rclauncher.api.models.Problem
 import com.matt.rclauncher.api.models.ProjectResult
+import com.matt.rclauncher.api.models.Roots
 import com.matt.rclauncher.api.models.SettingsRequest
 import com.matt.rclauncher.api.models.Status
 import com.matt.rclauncher.api.models.StopRequest
@@ -88,6 +90,12 @@ internal class Server(private val pairing: Pairing, client: OkHttpClient) {
         send(request("projects").post(json(NewProject(name)))) { decoded(it) }
 
     suspend fun change(settings: SettingsRequest) = send(request("settings").put(json(settings)), wanted = 204) { }
+
+    suspend fun roots(): Roots = send(request("roots")) { decoded(it) }
+
+    suspend fun addRoot(path: String) = send(request("roots").post(json(NewRoot(path))), wanted = 204) { }
+
+    suspend fun removeRoot(path: String) = send(request("roots", "path" to path).delete(), wanted = 204) { }
 
     suspend fun folder(path: String): Folder = send(request("folder", "path" to path)) { decoded(it) }
 

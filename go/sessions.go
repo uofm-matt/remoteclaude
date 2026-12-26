@@ -467,16 +467,21 @@ func (s *Server) deskStop(proj string) (string, string) {
 }
 
 func (s *Server) pidStop(proj string, kind int, event string) (string, string) {
-	pids := killPIDs(s.sessionPIDs(proj, kind))
-	if len(pids) > 0 {
-		names := make([]string, len(pids))
-		for i, p := range pids {
-			names[i] = strconv.Itoa(p)
+	procs := s.sessionProcs(proj, kind)
+	// after the scan, so a session started meanwhile is known. A link can make one folder two
+	// projects, and then the other one's session is in this folder too.
+	ttys := s.launcherTTYs()
+	procs = slices.DeleteFunc(procs, func(p claudeProc) bool { return ttys[p.tty] })
+	procs = killProcs(procs)
+	if len(procs) > 0 {
+		names := make([]string, len(procs))
+		for i, p := range procs {
+			names[i] = strconv.Itoa(p.pid)
 		}
 		logEvent(event, proj, strings.Join(names, ","))
 	}
 	s.st().desk.invalidate()
-	if len(pids) > 0 {
+	if len(procs) > 0 {
 		return "stopped", ""
 	}
 	return "idle", ""

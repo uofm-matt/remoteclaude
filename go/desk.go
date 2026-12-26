@@ -25,9 +25,11 @@ const (
 )
 
 type claudeProc struct {
-	pid  int
-	cwd  string
-	kind int // kindDesk, kindRemote, or kindUnknown when ps would not say
+	pid     int
+	tty     string
+	started string // as ps says it: with the pid it names one process, for a pid is used again
+	cwd     string
+	kind    int // kindDesk, kindRemote, or kindUnknown when ps would not say
 }
 
 // tool finds a helper binary. A service runs under a minimal PATH that omits /usr/sbin, so a
@@ -47,6 +49,14 @@ func tool(name string, fallbacks ...string) string {
 // runTool is a helper's stdout, tolerating a missing binary or a failing exit.
 func runTool(bin string, args ...string) string {
 	out, _ := exec.Command(bin, args...).Output()
+	return string(out)
+}
+
+// psInC runs ps in the C locale, where a start time is always five words in one order.
+func psInC(args ...string) string {
+	cmd := exec.Command(tool("ps", "/bin/ps", "/usr/bin/ps"), args...)
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	out, _ := cmd.Output()
 	return string(out)
 }
 
@@ -142,19 +152,21 @@ func procCwds(pids []string) map[string]string {
 // remote ones), so their idea of "a claude" cannot drift apart. At most three tool calls.
 func scanClaudes() []claudeProc {
 	me := strconv.Itoa(os.Getpid())
-	ps := tool("ps", "/bin/ps", "/usr/bin/ps")
 	var pids []string
-	for _, ln := range strings.Split(runTool(ps, "-A", "-ww", "-o", "pid=", "-o", "ppid=", "-o", "comm="), "\n") {
-		f := splitWS(ln, 3)
+	tty, started := map[string]string{}, map[string]string{}
+	for _, ln := range strings.Split(psInC("-A", "-ww", "-o", "pid=", "-o", "ppid=", "-o", "tty=", "-o", "lstart=", "-o", "comm="), "\n") {
+		f := splitWS(ln, 9)
 		// ppid: our own `claude auth status` probe is not a session
-		if len(f) == 3 && f[1] != me && filepath.Base(strings.TrimSpace(f[2])) == "claude" {
+		if len(f) == 9 && f[1] != me && filepath.Base(strings.TrimSpace(f[8])) == "claude" {
 			pids = append(pids, f[0])
+			tty[f[0]], started[f[0]] = f[2], strings.Join(f[3:8], " ")
 		}
 	}
 	if len(pids) == 0 {
 		return nil
 	}
 	remote := map[string]bool{}
+	ps := tool("ps", "/bin/ps", "/usr/bin/ps")
 	for _, ln := range strings.Split(runTool(ps, "-ww", "-o", "pid=", "-o", "command=", "-p", strings.Join(pids, ",")), "\n") {
 		if f := splitWS(ln, 2); len(f) == 2 {
 			remote[f[0]] = isRemote(f[1])
@@ -178,19 +190,19 @@ func scanClaudes() []claudeProc {
 				kind = kindRemote
 			}
 		}
-		out = append(out, claudeProc{n, cwd, kind})
+		out = append(out, claudeProc{n, tty[pid], started[pid], cwd, kind})
 	}
 	return out
 }
 
-// sessionPIDs: live claude pids rooted in proj of the given kind, by a fresh scan. Scoped by
+// sessionProcs: live claudes rooted in proj of the given kind, by a fresh scan. Scoped by
 // cwd, so another project's sessions are never touched; one of unknown kind is in neither list.
-func (s *Server) sessionPIDs(proj string, kind int) []int {
+func (s *Server) sessionProcs(proj string, kind int) []claudeProc {
 	root := s.projectDir(proj)
-	var out []int
+	var out []claudeProc
 	for _, p := range scanClaudes() {
 		if p.kind == kind && (p.cwd == root || strings.HasPrefix(p.cwd, root+"/")) {
-			out = append(out, p.pid)
+			out = append(out, p)
 		}
 	}
 	return out
@@ -243,28 +255,42 @@ func processAlive(pid int) bool {
 	return syscall.Kill(pid, 0) != syscall.ESRCH
 }
 
-// killPIDs: SIGTERM, wait, SIGKILL any straggler. Graceful so each claude flushes its
-// transcript and deregisters before dying, and the thread stays resumable.
-func killPIDs(pids []int) []int {
-	for _, pid := range pids {
-		_ = syscall.Kill(pid, syscall.SIGTERM)
+// signalSame sends sig to each process that is still the one the scan saw, and returns those it
+// reached.
+// An id that changes hands between ps and the signal still gets it: macOS has no way around that.
+func signalSame(procs []claudeProc, sig syscall.Signal) []claudeProc {
+	if len(procs) == 0 {
+		return nil
 	}
-	deadline := time.Now().Add(5 * time.Second)
-	anyAlive := func() bool {
-		for _, pid := range pids {
-			if processAlive(pid) {
-				return true
-			}
+	pids := make([]string, len(procs))
+	for i, p := range procs {
+		pids[i] = strconv.Itoa(p.pid)
+	}
+	now := map[string]string{}
+	for _, ln := range strings.Split(psInC("-o", "pid=", "-o", "lstart=", "-p", strings.Join(pids, ",")), "\n") {
+		if f := strings.Fields(ln); len(f) == 6 {
+			now[f[0]] = strings.Join(f[1:], " ")
 		}
-		return false
 	}
-	for time.Now().Before(deadline) && anyAlive() {
+	var same []claudeProc
+	for i, p := range procs {
+		if p.started != "" && now[pids[i]] == p.started && syscall.Kill(p.pid, sig) == nil {
+			same = append(same, p)
+		}
+	}
+	return same
+}
+
+// killProcs: SIGTERM, wait, SIGKILL any straggler. Graceful so each claude flushes its
+// transcript and deregisters before dying, and the thread stays resumable. It returns those the
+// first signal reached.
+func killProcs(procs []claudeProc) []claudeProc {
+	procs = signalSame(procs, syscall.SIGTERM)
+	alive := func(p claudeProc) bool { return processAlive(p.pid) }
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) && slices.ContainsFunc(procs, alive) {
 		time.Sleep(150 * time.Millisecond)
 	}
-	for _, pid := range pids {
-		if processAlive(pid) {
-			_ = syscall.Kill(pid, syscall.SIGKILL)
-		}
-	}
-	return pids
+	signalSame(procs, syscall.SIGKILL)
+	return procs
 }
