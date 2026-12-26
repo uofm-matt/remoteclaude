@@ -101,14 +101,13 @@ func (s *Server) runningSessions() map[string]bool {
 	return out
 }
 
-// launcherPanes: the pid of what each launcher session runs, which is claude or the shell that
-// started it.
-func (s *Server) launcherPanes() map[string]bool {
+// launcherTTYs: the terminals of the launcher's sessions, as ps names them.
+func (s *Server) launcherTTYs() map[string]bool {
 	out := map[string]bool{}
-	for _, line := range strings.Split(s.tmux("list-panes", "-a", "-F", "#{pane_pid} #{session_name}").out, "\n") {
-		pid, sess, _ := strings.Cut(line, " ")
+	for _, line := range strings.Split(s.tmux("list-panes", "-a", "-F", "#{pane_tty} #{session_name}").out, "\n") {
+		tty, sess, _ := strings.Cut(line, " ")
 		if _, ok := sessionProject(sess); ok {
-			out[pid] = true
+			out[strings.TrimPrefix(tty, "/dev/")] = true
 		}
 	}
 	return out
