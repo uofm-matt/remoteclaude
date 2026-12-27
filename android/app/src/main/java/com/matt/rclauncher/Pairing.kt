@@ -1,5 +1,8 @@
 package com.matt.rclauncher
 
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.util.Base64
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -28,6 +31,18 @@ internal fun serverUrl(text: String): HttpUrl? {
     val (host, port) = ADDRESS.matchEntire(typed)?.destructured ?: return null
     return "https://$host:${port.ifEmpty { DEFAULT_PORT }}".toHttpUrlOrNull()
 }
+
+private fun base64(bytes: ByteArray) = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+private fun sha256(bytes: ByteArray): ByteArray = MessageDigest.getInstance("SHA-256").digest(bytes)
+private fun hex(bytes: ByteArray) = bytes.joinToString("") { "%02x".format(it) }
+
+/** A token of this phone's own making, for a computer to turn on. */
+internal fun newDeviceToken(): String = "rcd_" + base64(ByteArray(32).also(SecureRandom()::nextBytes))
+
+/** What Google signs along with who it was, so that the answer is good for this token at the
+ *  computer with this certificate (DER) and nowhere else. api/v1.yaml says how, at startPairing. */
+internal fun pairingNonce(certificate: ByteArray, challenge: String, token: String): String =
+    base64(sha256("${hex(sha256(certificate))}\n$challenge\n${hex(sha256(token.toByteArray()))}".toByteArray()))
 
 /** A device token as `rcgo token new` prints it, or null when [text] holds none. */
 internal fun deviceToken(text: String): String? =

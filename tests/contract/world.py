@@ -7,7 +7,8 @@ see or stop a real session: the process scan does list this machine's own claude
 of them runs under this world's projects directory, and a stop only signals pids that do.
 
     python3 -m tests.contract.world CMD...   runs CMD with RC_BASE and RC_TOKEN set, and for
-                                             v1 RC_TLS_BASE, RC_TLS_CA and RC_DEVICE_TOKEN
+                                             v1 RC_TLS_BASE, RC_TLS_CA, RC_DEVICE_TOKEN
+                                             and RC_GOOGLE, the stand-in for Google
 """
 
 import contextlib
@@ -25,8 +26,11 @@ import sys
 import tempfile
 import threading
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Self
+
+from tests.contract.google import FakeGoogle, settings
 
 REPO = Path(__file__).resolve().parents[2]
 TOKEN = "contract-token-0123456789"
@@ -110,6 +114,7 @@ class World(contextlib.ExitStack):
         self.device_file = self.config / "devices.json"
         self.set_devices(DEVICE_TOKEN, OTHER_DEVICE_TOKEN)
         self.set_certificate()
+        self.google = self.enter_context(FakeGoogle(self.root))
         (self.root / "auth.json").write_text(self._login)
         claude = self.root / "claude.sh"
         claude.write_text(FAKE_CLAUDE)
@@ -130,6 +135,7 @@ class World(contextlib.ExitStack):
             "RC_LAUNCHER_TOKEN_FILE": str(self.config / "token"),
             "RC_DEVICE_TOKENS_FILE": str(self.device_file),
             "RC_TLS_DIR": str(self.tls),
+            "RC_GOOGLE_KEYS_URL": self.google.url,
             "RC_LAUNCHER_ROOTS_FILE": str(self.config / "roots.json"),
             "RC_LAUNCHER_SETTINGS_FILE": str(self.config / "settings.json"),
             "RC_PROJECTS_PARENT": str(self.projects),
@@ -149,7 +155,7 @@ class World(contextlib.ExitStack):
                 "id": f"dev{n}",
                 "name": f"contract {n}",
                 "sha256": hashlib.sha256(token.encode()).hexdigest(),
-                "created": "2026-01-01T00:00:00Z",
+                "created": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
             }
             for n, token in enumerate(tokens)
         ]
@@ -270,6 +276,7 @@ def main() -> int:
         (w.share / "hello.txt").write_text("hello\n")
         (w.share / "sub").mkdir()
         (w.more / "extra" / "delta").mkdir(parents=True)
+        (w.config / "google.json").write_text(settings())
         env = os.environ | {
             "RC_BASE": w.base,
             "RC_TOKEN": TOKEN,
@@ -277,6 +284,7 @@ def main() -> int:
             "RC_TLS_BASE": f"https://127.0.0.1:{w.tls_port}",
             "RC_TLS_CA": str(w.root / "cert.pem"),
             "RC_DEVICE_TOKEN": DEVICE_TOKEN,
+            "RC_GOOGLE": w.google.base,
         }
         code = subprocess.run(sys.argv[1:], env=env).returncode
         sys.stderr.write("--- server log\n" + w.log.read_text())

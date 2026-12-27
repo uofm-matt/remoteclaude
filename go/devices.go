@@ -11,7 +11,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -26,12 +28,36 @@ import (
 type device struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
-	SHA256  string `json:"sha256"`
+	SHA256  string `json:"sha256,omitempty"`
 	Created string `json:"created"`
+	// The hash moves here when the token is revoked. It can then never come back, and a server
+	// from before this change does not find it either.
+	Ended string `json:"ended,omitempty"`
+}
+
+const tokenLife = 90 * 24 * time.Hour
+
+// end is when the token stops working, and the zero time for a date that does not parse or that is
+// still to come, which would give it more than its 90 days. A day is for a clock that was off.
+func (d device) end() time.Time {
+	made, err := time.Parse(time.RFC3339, d.Created)
+	if err != nil || time.Until(made) > 24*time.Hour {
+		return time.Time{}
+	}
+	return made.Add(tokenLife)
+}
+
+func (d *device) revoke() { d.Ended, d.SHA256 = d.SHA256+d.Ended, "" }
+
+func hashOf(tok string) string {
+	sum := sha256.Sum256([]byte(tok))
+	return hex.EncodeToString(sum[:])
 }
 
 type deviceFile struct {
-	Devices []device `json:"devices"`
+	Owner      string   `json:"owner,omitempty"`       // the Google account id of the first sign-in
+	OwnerEmail string   `json:"owner_email,omitempty"` // what google.json named then
+	Devices    []device `json:"devices"`
 }
 
 func (c *Config) deviceFile() string {
@@ -50,23 +76,51 @@ func readDevices(path string) (deviceFile, error) {
 	return f, json.Unmarshal(b, &f)
 }
 
-// deviceFor is true when tok is a live device token. An unreadable or torn file reads as no
-// devices, so a damaged file refuses everyone rather than admitting anyone.
-func (s *Server) deviceFor(tok string) bool {
+// tokenEnd is when a live device token stops working, and the zero time for any other. An
+// unreadable or torn file reads as no devices, so a damaged file refuses everyone rather than
+// admitting anyone.
+func (s *Server) tokenEnd(tok string) (end time.Time) {
 	if !strings.HasPrefix(tok, "rcd_") || len(tok) > 200 {
-		return false
+		return end
 	}
 	f, err := readDevices(s.cfg.deviceFile())
 	if err != nil {
-		return false
+		return end
 	}
-	sum := sha256.Sum256([]byte(tok))
-	got := []byte(hex.EncodeToString(sum[:]))
-	ok := 0
+	got, now := []byte(hashOf(tok)), time.Now()
 	for _, d := range f.Devices { // no early exit: the time does not say which entry matched
-		ok |= subtle.ConstantTimeCompare(got, []byte(d.SHA256))
+		if subtle.ConstantTimeCompare(got, []byte(d.SHA256)) == 1 && now.Before(d.end()) {
+			end = d.end()
+		}
 	}
-	return ok == 1
+	return end
+}
+
+func (s *Server) deviceFor(tok string) bool { return !s.tokenEnd(tok).IsZero() }
+
+// updateDevices is the only way to change the file: the server and `rcgo token` both write it. No
+// entry is ever dropped, because a token the file has forgotten could be paired again.
+// The lock is a file of its own, because saving replaces the device file.
+func updateDevices(path string, change func(*deviceFile) error) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	lock, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close() // which lets go of the lock
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		return err
+	}
+	f, err := readDevices(path)
+	if err != nil {
+		return err
+	}
+	if err := change(&f); err != nil {
+		return err
+	}
+	return saveDevices(path, f)
 }
 
 func randomB64(n int) string {
@@ -88,51 +142,46 @@ func saveDevices(path string, f deviceFile) error {
 	return writeAtomic(path, ".devices-", b)
 }
 
+var errNoSuchID = errors.New("no such id")
+
 // tokenCommand runs `rcgo token ...` and returns the exit code.
 func tokenCommand(cfg *Config, args []string) int {
 	path := cfg.deviceFile()
-	f, err := readDevices(path)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "cannot read", path+":", err)
-		return 1
-	}
+	var err error
 	switch {
 	case len(args) == 2 && args[0] == "new" && args[1] != "":
-		tok := "rcd_" + randomB64(32)
-		sum := sha256.Sum256([]byte(tok))
-		f.Devices = append(f.Devices, device{
-			ID: randomB64(6), Name: args[1], SHA256: hex.EncodeToString(sum[:]),
-			Created: time.Now().UTC().Format(time.RFC3339),
-		})
-		if err := saveDevices(path, f); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			return 1
+		tok, d := "rcd_"+randomB64(32), device{ID: randomB64(6), Name: args[1], Created: time.Now().UTC().Format(time.RFC3339)}
+		d.SHA256 = hashOf(tok)
+		if err = updateDevices(path, func(f *deviceFile) error { f.Devices = append(f.Devices, d); return nil }); err == nil {
+			fmt.Println(tok)
+			fmt.Fprintln(os.Stderr, "id:", d.ID, "(shown once; only its hash is kept)")
 		}
-		fmt.Println(tok)
-		fmt.Fprintln(os.Stderr, "id:", f.Devices[len(f.Devices)-1].ID, "(shown once; only its hash is kept)")
 	case len(args) == 1 && args[0] == "list":
+		var f deviceFile
+		f, err = readDevices(path)
 		for _, d := range f.Devices {
-			fmt.Printf("%s  %s  %s\n", d.ID, d.Created, d.Name)
+			state := "ends " + d.end().Format(time.RFC3339)
+			if d.Ended != "" {
+				state = "revoked"
+			}
+			fmt.Printf("%s  %s  %s  %q\n", d.ID, d.Created, state, d.Name)
 		}
 	case len(args) == 2 && args[0] == "revoke":
-		kept := f.Devices[:0]
-		for _, d := range f.Devices {
-			if d.ID != args[1] {
-				kept = append(kept, d)
+		err = updateDevices(path, func(f *deviceFile) error {
+			i := slices.IndexFunc(f.Devices, func(d device) bool { return d.ID == args[1] })
+			if i < 0 {
+				return errNoSuchID
 			}
-		}
-		if len(kept) == len(f.Devices) {
-			fmt.Fprintln(os.Stderr, "no such id")
-			return 1
-		}
-		f.Devices = kept
-		if err := saveDevices(path, f); err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			return 1
-		}
+			f.Devices[i].revoke()
+			return nil
+		})
 	default:
 		fmt.Fprintln(os.Stderr, "usage: rcgo token new NAME | list | revoke ID")
 		return 2
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
 	}
 	return 0
 }

@@ -8,6 +8,7 @@ import android.util.Base64
 import android.util.Log
 import androidx.core.content.edit
 import java.io.File
+import java.io.IOException
 import java.security.GeneralSecurityException
 import java.security.KeyStore
 import java.security.ProviderException
@@ -35,7 +36,9 @@ internal class PairingStore(private val context: Context) {
         }
     }
 
-    /** @throws GeneralSecurityException when the Keystore does not work, not even with a new key */
+    /** When it returns, the pairing is on disk.
+     *  @throws GeneralSecurityException when the Keystore does not work, not even with a new key
+     *  @throws IOException when it cannot be written, and then the next start finds the one before */
     fun save(pairing: Pairing) {
         val sealed = try {
             seal(pairing.token)
@@ -44,10 +47,9 @@ internal class PairingStore(private val context: Context) {
             keystore { store().deleteEntry(ALIAS) }
             seal(pairing.token)
         }
-        prefs.edit {
-            putString("server", pairing.address)
-            putString("token", sealed)
-        }
+        // not edit { }, which writes later and does not say how that went
+        val kept = prefs.edit().putString("server", pairing.address).putString("token", sealed).commit()
+        if (!kept) throw IOException("the phone's storage took nothing")
     }
 
     /** Keeps the address, which the next pairing most likely needs again. */

@@ -4,6 +4,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PairingTest {
@@ -59,5 +60,19 @@ class PairingTest {
         assertNull(deviceToken("launcher-token"))
         assertNull(deviceToken("$token $token"))
         assertNull(deviceToken("rcd_short"))
+    }
+
+    @Test fun aTokenOfThePhonesOwnIsOneTheServerTakes() {
+        val made = List(100) { newDeviceToken() }
+        assertEquals(100, made.toSet().size)
+        for (token in made) assertTrue(token, Regex("rcd_[A-Za-z0-9_-]{43}").matches(token))
+    }
+
+    /** The same example is in go/pairing_test.go, so that the two sides cannot drift apart. */
+    @Test fun theNonceIsTheOneTheServerWorksOut() {
+        assertEquals(
+            "-u5DpB3U_D_uwCeofbm59SGtje3MzIje9EI9thH-1nY",
+            pairingNonce("certificate".toByteArray(), "challenge", "rcd_" + "A".repeat(43)),
+        )
     }
 }

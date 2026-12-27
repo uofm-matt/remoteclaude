@@ -9,8 +9,10 @@ if [ -z "$RC_TLS_BASE" ]; then
   go -C go build -o "$server" .
   RC_CONTRACT_CMD="$server" exec python3 -m tests.contract.world android/device-test.sh "$@"
 fi
-port="${RC_TLS_BASE##*:}"
-adb reverse "tcp:$port" "tcp:$port"  # so the address is the one in the server's certificate
+for port in "${RC_TLS_BASE##*:}" "${RC_GOOGLE##*:}"; do
+  adb reverse "tcp:$port" "tcp:$port"  # so the address is the one in the server's certificate
+done
 RC_CA_PEM="$(cat "$RC_TLS_CA")" exec gradle -p android connectedDebugAndroidTest --stacktrace \
   "-Pandroid.testInstrumentationRunnerArguments.server=$RC_TLS_BASE" \
-  "-Pandroid.testInstrumentationRunnerArguments.token=$RC_DEVICE_TOKEN" "$@"
+  "-Pandroid.testInstrumentationRunnerArguments.token=$RC_DEVICE_TOKEN" \
+  "-Pandroid.testInstrumentationRunnerArguments.google=$RC_GOOGLE" "$@"

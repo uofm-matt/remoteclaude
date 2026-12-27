@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Pull the latest CI-built debug APK and (re)install it on the connected phone.
+# Pull the latest CI-built APK and (re)install it on the connected phone.
 #
 # CI builds are signed with the stable keystore (KEYSTORE_* secrets), so `adb install -r`
 # updates in place and app data (the pasted token, cookies, icon) survives; it only
@@ -17,7 +17,7 @@ PKG="com.matt.rclauncher"
 ACT="$PKG/.MainActivity"
 REPO="uofm-matt/remoteclaude"
 WF="android.yml"
-ART="remote-control-debug-apk"
+ART="remote-control-apk"
 
 usage() { echo "usage: $0 [--watch [seconds]] [--build] [--local <apk>] [--no-launch]"; exit 2; }
 
@@ -54,9 +54,11 @@ install_apk() {
   # uninstall+reinstall, after which the icon needs re-adding once.
   if ! try_install -r -d "$apk"; then
     # a failed install leaves the old build on the phone: say so and do not start it as if new
-    grep -qi 'INSTALL_FAILED_UPDATE_INCOMPATIBLE\|signatures do not match\|INSTALL_FAILED_VERSION' <<< "$out" \
+    if grep -q 'INSTALL_FAILED_VERSION' <<< "$out"; then  # Android goes back only for a debug build
+      echo "!! the phone has a newer build. To go back, run: adb uninstall $PKG (it has to be paired again then)"; return 1; fi
+    grep -qi 'INSTALL_FAILED_UPDATE_INCOMPATIBLE\|signatures do not match' <<< "$out" \
       || { echo "!! install failed — the phone still has the previous build"; return 1; }
-    echo ">> signing/version changed — uninstall + reinstall (re-add the home icon once)"
+    echo ">> signing changed — uninstall + reinstall (re-add the home icon once)"
     adb uninstall "$PKG" >/dev/null 2>&1 \
       || { echo "!! uninstall failed — the phone still has the previous build"; return 1; }
     try_install "$apk" || { echo "!! install failed — the previous build is gone too, so run this again"; return 1; }

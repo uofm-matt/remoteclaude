@@ -127,8 +127,9 @@ token opens everything and then crosses your network in plain HTTP. A re-run kee
 It builds the Go server into `~/.local/bin/rcgo` and runs it beside the launcher, which keeps
 running untouched on 8787. The first run stops and prints the `rcgo cert` command to make the
 certificate; run that, then this again. The app trusts the certificate only if its build had the
-CA (`android/README.md`). Pair a phone with `~/.local/bin/rcgo token new <name>`, which prints a
-device token once. `rcgo token list` and `rcgo token revoke` need no restart.
+CA (`android/README.md`). Pair a phone with Google (below), or with `~/.local/bin/rcgo token new <name>`, which prints a
+device token once. `rcgo token list` and `rcgo token revoke` need no restart. A token ends 90 days
+after it was made, and the list says when.
 
 - Run it again after a change in `go/`, and after re-running `install.sh` with new settings: the
   service holds a copy of the launcher's. `--reload` restarts the launcher only.
@@ -141,6 +142,38 @@ device token once. `rcgo token list` and `rcgo token revoke` need no restart.
 - To stop using it: `launchctl bootout gui/$(id -u)/com.matt.rc-https`, delete its plist from
   `~/Library/LaunchAgents`. The app has nothing to talk to then. `./uninstall.sh` unloads it with
   the rest and leaves `~/.local/bin/rcgo`.
+
+### Signing a phone in with Google
+
+In the app: check the address and tap **Sign in with Google**, at home and with Tailscale off. After
+that the phone works from anywhere for 90 days. In the last 30 of them the app offers **Sign in
+again**, which has to be at home too. Pasting a token (`rcgo token new <name>`) stays as the other
+way in. The computer has to be set up for it once, as follows.
+
+Google needs a project of type Personal with a Web client and an Android client (`api/login.md`,
+"Building it"). Then, on the computer:
+
+```sh
+~/.local/bin/rcgo google set --web <id> --android <id> --email <you>@gmail.com --home 192.168.0.0/24 --not-home 192.168.0.1
+```
+
+`--home` is where a phone may sign in. `--not-home` takes addresses out of it: the router, when it
+stands in for VPN devices, and any machine that is on the network but not in the house. Nothing in
+the file is a secret, and no restart is needed. The first sign-in from that address fixes the
+account. Naming another address ends that: the old account can no longer sign a phone in, but phones
+it has signed in work until you revoke them (`rcgo token list`, `rcgo token revoke <id>`). Deleting `~/.config/rc-launcher/google.json` turns it off, and paired phones keep working.
+
+### A lost phone
+
+A token starts sessions, and a session can do what you can, so whoever has the phone may have left
+another way in.
+
+1. `~/.local/bin/rcgo token list`, then `~/.local/bin/rcgo token revoke <id>`. Revoke any other
+   token you do not know as well.
+2. Sign the phone out in your Google account.
+3. Close every session.
+4. Look for what you did not put there: `~/.ssh/authorized_keys`, `~/Library/LaunchAgents`,
+   `crontab -l`, `~/.zshrc`, and the hooks in `~/.claude/settings.json`.
 
 ### More project folders from the phone
 

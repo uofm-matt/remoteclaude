@@ -69,7 +69,7 @@ internal fun SettingsDialog(
             }
         },
         confirmButton = { TextButton(onClose) { Text("Done") } },
-        dismissButton = { TextButton({ onClose(); app.unpair() }) { Text("Pair again") } },
+        dismissButton = { TextButton({ onClose(); app.signOut() }) { Text("Pair again") } },
     )
 }
 

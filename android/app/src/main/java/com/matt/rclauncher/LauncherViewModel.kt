@@ -1,6 +1,7 @@
 package com.matt.rclauncher
 
 import android.app.Application
+import android.content.Context
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.matt.rclauncher.api.models.ProjectResult
@@ -8,6 +9,7 @@ import com.matt.rclauncher.api.models.Roots
 import com.matt.rclauncher.api.models.SettingsRequest
 import com.matt.rclauncher.api.models.Status
 import com.matt.rclauncher.api.models.StopRequest
+import java.io.IOException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -92,6 +94,13 @@ internal class LauncherViewModel(application: Application) : AndroidViewModel(ap
         refresh()
     }
 
+    fun signInAgain(activity: Context) = act(SIGN_IN, "signing in\u2026") {
+        app.signInAgain(activity)
+        say("\u2713 signed in")
+        shown = asked
+        refresh()
+    }
+
     fun readRoots() = changeRoots { }
 
     fun addRoot(path: String) = changeRoots { it.addRoot(path) }
@@ -136,8 +145,8 @@ internal class LauncherViewModel(application: Application) : AndroidViewModel(ap
         viewModelScope.launch {
             try {
                 request(server)
-            } catch (e: ServerProblem) {
-                say("\u2717 $project: ${e.message}")
+            } catch (e: IOException) {  // the server's side or the phone's
+                if (server === app.server.value) say("\u2717 $project: ${e.message}")
             } finally {
                 current.update { it.copy(busy = it.busy - project) }
             }
@@ -159,5 +168,6 @@ internal class LauncherViewModel(application: Application) : AndroidViewModel(ap
         // no project's name has a space
         const val SETTINGS = "the settings"
         const val ROOTS = "the project folders"
+        const val SIGN_IN = "signing in"
     }
 }

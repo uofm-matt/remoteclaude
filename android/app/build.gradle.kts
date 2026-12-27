@@ -52,8 +52,12 @@ android {
             if (System.getenv("KEYSTORE_FILE") != null)
                 signingConfig = signingConfigs.getByName("stable")
         }
+        // What goes on the phone. Nobody with a cable can read the app's data out of it, as they
+        // can with a debug build.
         release {
             isMinifyEnabled = false
+            if (System.getenv("KEYSTORE_FILE") != null)
+                signingConfig = signingConfigs.getByName("stable")
         }
     }
 
@@ -146,7 +150,15 @@ dependencies {
     implementation("org.conscrypt:conscrypt-android:2.10.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.12.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
-
+    // signing in with Google: Android's own sheet, the part of it that asks Play services, and
+    // the types of what comes back
+    implementation("androidx.credentials:credentials:1.6.0")
+    implementation("androidx.credentials:credentials-play-services-auth:1.6.0")
+    implementation("com.google.android.libraries.identity.googleid:googleid:1.2.1")
+    constraints {
+        // Play services asks for one that is too old for asking permissions, which lint refuses
+        implementation("androidx.fragment:fragment:1.8.9")
+    }
 
     androidTestImplementation(platform("androidx.compose:compose-bom:2026.11.01"))
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")

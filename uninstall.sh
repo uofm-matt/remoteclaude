@@ -71,6 +71,6 @@ else
 fi
 
 [ "$left" = 1 ] || echo "rc-launcher unloaded; its sessions stopped."
-echo "(kept in ~/.config/rc-launcher: the token, the device tokens, and in tls/ the private CA and its key."
+echo "(kept in ~/.config/rc-launcher: the token, the device tokens, google.json, and in tls/ the private CA and its key."
 echo " Delete them to rotate. The Go server's binary stays at ~/.local/bin/rcgo.)"
 exit "$left"

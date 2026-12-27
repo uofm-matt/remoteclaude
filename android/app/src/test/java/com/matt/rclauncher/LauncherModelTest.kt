@@ -7,6 +7,7 @@ import com.matt.rclauncher.api.models.SessionKind
 import com.matt.rclauncher.api.models.SessionState
 import com.matt.rclauncher.api.models.Settings
 import com.matt.rclauncher.api.models.Status
+import java.time.OffsetDateTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -45,11 +46,21 @@ class LauncherModelTest {
         for (bad in listOf("a", "", "-x", "a b", "../up", "grp/x", "é")) assertNull(bad, newProjectName(bad, projects))
     }
 
+    private val status = Status(
+        api = 1, build = "v", host = "box", login = LoginState.ok, projects = projects,
+        models = emptyList(), defaultModel = "m", settings = Settings(fork = false, worktree = false),
+    )
+
+    @Test fun signingInAgainIsOfferedInTheLastThirtyDays() {
+        val now = OffsetDateTime.parse("2027-02-01T12:00:00Z")
+        fun ends(at: String) = status.copy(tokenExpiresAt = OffsetDateTime.parse(at)).signInEnds(now)?.toString()
+        assertNull(ends("2027-03-03T12:00:00Z"))
+        assertEquals("2027-03-03T11:59:59Z", ends("2027-03-03T11:59:59Z"))
+        assertEquals("2027-01-31T00:00Z", ends("2027-01-31T00:00:00Z"))
+        assertNull(status.signInEnds(now))  // a server from before tokens ended
+    }
+
     @Test fun aLaterAnswerReplacesItsProjectAndANewOneFindsItsPlace() {
-        val status = Status(
-            api = 1, build = "v", host = "box", login = LoginState.ok, projects = projects,
-            models = emptyList(), defaultModel = "m", settings = Settings(fork = false, worktree = false),
-        )
         assertNull(status.with(project("d")).projects.single { it.id == "d" }.session)
         assertEquals(listOf("a", "b", "bb", "c", "d", "e"), status.with(project("bb")).projects.map { it.id })
     }
