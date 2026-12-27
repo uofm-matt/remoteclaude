@@ -66,10 +66,6 @@ func (l login) run(ctx context.Context) error {
 	if !on || g.Desktop == "" {
 		return errors.New("not set up: run `rcgo google set` with --desktop")
 	}
-	old, err := os.ReadFile(l.cfg.loginFile())
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err // replacing it would leave a token that nobody can end by signing in again
-	}
 	api, err := newLocalAPI(l.cfg)
 	if err != nil {
 		return err
@@ -83,6 +79,15 @@ func (l login) run(ctx context.Context) error {
 	idToken, err := l.askGoogle(ctx, g, pairingNonce(cert, start.Challenge, tok))
 	if err != nil {
 		return err
+	}
+	unlock, err := lockFile(l.cfg.loginFile()) // or two logins at once would both end the same old token
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	old, err := os.ReadFile(l.cfg.loginFile())
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err // replacing it would leave a token that works and that nobody is told about
 	}
 	name, _ := os.Hostname()
 	in := map[string]string{"challenge": start.Challenge, "id_token": idToken, "name": "rcgo login on " + name}

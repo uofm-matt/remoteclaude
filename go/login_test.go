@@ -283,10 +283,27 @@ func TestCtrlCDoesNotLeaveATokenBehind(t *testing.T) {
 
 func TestALoginFileThatCannotBeReadStays(t *testing.T) {
 	w := newLoginWorld(t)
-	w.write("config/login-token/in-the-way", "", 0o600)
-	w.open = func(string) error { t.Error("the browser opened for nothing"); return nil }
-	if err := w.run(context.Background()); err == nil {
-		t.Error("no error")
+	w.write("config/login-token", "before", 0o000)
+	if err := w.run(context.Background()); err == nil || w.live() != 1 {
+		t.Error("error", err, "and", w.live()-1, "new tokens")
+	}
+}
+
+func TestTwoLoginsLeaveOneToken(t *testing.T) {
+	w := newLoginWorld(t)
+	answer := w.open
+	w.open = func(a string) error { // the second one starts and ends while the first waits for the person
+		w.open = answer
+		if err := w.run(context.Background()); err != nil {
+			t.Error("the second:", err)
+		}
+		return answer(a)
+	}
+	if err := w.run(context.Background()); err != nil {
+		t.Error("the first:", err)
+	}
+	if w.st(w.kept()) != 200 || w.live() != 2 {
+		t.Error(w.live()-1, "tokens work, want only the kept one")
 	}
 }
 

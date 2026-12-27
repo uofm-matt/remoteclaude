@@ -100,19 +100,15 @@ func (s *Server) deviceFor(tok string) bool { return !s.tokenEnd(tok).IsZero() }
 
 // updateDevices is the only way to change the file: the server and `rcgo token` both write it. No
 // entry is ever dropped, because a token the file has forgotten could be paired again.
-// The lock is a file of its own, because saving replaces the device file.
 func updateDevices(path string, change func(*deviceFile) error) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	lock, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	unlock, err := lockFile(path)
 	if err != nil {
 		return err
 	}
-	defer lock.Close() // which lets go of the lock
-	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
-		return err
-	}
+	defer unlock()
 	f, err := readDevices(path)
 	if err != nil {
 		return err
@@ -121,6 +117,19 @@ func updateDevices(path string, change func(*deviceFile) error) error {
 		return err
 	}
 	return saveDevices(path, f)
+}
+
+// lockFile waits until no other program holds the lock on path. The lock is a file of its own,
+// because saving replaces the file itself.
+func lockFile(path string) (unlock func(), err error) {
+	lock, err := os.OpenFile(path+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		return nil, errors.Join(err, lock.Close())
+	}
+	return func() { _ = lock.Close() }, nil // which lets go of the lock
 }
 
 func randomB64(n int) string {
