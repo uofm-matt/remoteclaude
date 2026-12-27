@@ -91,7 +91,7 @@ class PhoneTest {
     }
 
     /** Pairs with a token of its own, for a test that ends it. */
-    private fun signIn() = runBlocking { app.pair(app.signIn(context, base.toHttpUrl())) }
+    private fun signIn() = runBlocking { app.signIn(context, base.toHttpUrl()) }
 
     private fun refused(pairing: Pairing) = runBlocking {
         withTimeout(10_000) {

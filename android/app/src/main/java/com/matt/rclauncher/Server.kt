@@ -42,7 +42,7 @@ import okhttp3.TlsVersion
 import okio.BufferedSink
 
 /** A request that did not do what was asked. The message is for a person. [status] is what
- *  the server answered, or null when no whole answer came. */
+ *  the server answered, or null when no whole answer came or none that counts. */
 internal class ServerProblem(val status: Int?, message: String, cause: Throwable? = null) :
     IOException(message, cause)
 
@@ -74,13 +74,10 @@ internal data class UploadTarget(val path: String, val sizeBytes: Long, val key:
  * halfway through an answer. Every failure is a [ServerProblem], and cancelling the coroutine
  * ends its request at once, unless it is still looking up a host name.
  */
-internal class Server(first: Pairing, client: OkHttpClient) {
+internal class Server(first: Pairing, private val http: OkHttpClient) {
     @Volatile var pairing = first
         private set
     val address get() = pairing.address
-    private val http = client.newBuilder().addInterceptor { chain ->
-        chain.proceed(chain.request().newBuilder().header("Authorization", "Bearer ${pairing.token}").build())
-    }.build()
 
     /** Goes on with a newer token for the same computer, also in what is under way. */
     fun renew(newer: Pairing) {
@@ -89,8 +86,11 @@ internal class Server(first: Pairing, client: OkHttpClient) {
     }
 
     /** What to sign in with, and the certificate that this answer came with. */
-    suspend fun startPairing(): Pair<PairingStart, ByteArray> =
-        send(request("pairing")) { decoded<PairingStart>(it) to it.handshake!!.peerCertificates.first().encoded }
+    suspend fun startPairing(): Pair<PairingStart, ByteArray> {
+        // a connection from before may show a certificate that the server has replaced since
+        withContext(Dispatchers.IO) { http.connectionPool.evictAll() }
+        return send(request("pairing")) { decoded<PairingStart>(it) to it.handshake!!.peerCertificates.first().encoded }
+    }
 
     suspend fun finishPairing(signIn: PairingRequest) = send(request("pairing").post(json(signIn)), wanted = 204) { }
 
@@ -147,7 +147,8 @@ internal class Server(first: Pairing, client: OkHttpClient) {
     private suspend fun <T> send(request: Request.Builder, read: (Response) -> T): T = send(request, 200, read)
 
     private suspend fun <T> send(request: Request.Builder, wanted: Int, read: (Response) -> T): T = coroutineScope {
-        val call = http.newCall(request.build())
+        val token = pairing.token
+        val call = http.newCall(request.header("Authorization", "Bearer $token").build())
         // Blocking reads and writes do not notice a cancelled coroutine, but they do end with the
         // call. Not on the caller's thread, which may be busy.
         val watch = launch(Dispatchers.IO, CoroutineStart.UNDISPATCHED) {
@@ -160,6 +161,8 @@ internal class Server(first: Pairing, client: OkHttpClient) {
         try {
             withContext(Dispatchers.IO) {
                 call.execute().use { answer ->
+                    // it left with the token from before [renew], so the next try is let in
+                    if (answer.code == 401 && token != pairing.token) throw ServerProblem(null, "This phone signed in again meanwhile")
                     if (answer.code != wanted) throw refusal(answer)
                     read(answer)
                 }

@@ -13,6 +13,8 @@ import java.security.cert.CertificateFactory
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
+import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
@@ -217,6 +219,13 @@ class ServerContractTest {
         } finally {
             pem.writeBytes(before)
         }
+    }
+
+    @Test fun aSignInDoesNotWaitForGoogleForever() {
+        val said = assertThrows(PhoneProblem::class.java) {
+            runBlocking { phone().signIn("a phone", patience = 50.milliseconds) { _, _ -> awaitCancellation() } }
+        }
+        assertEquals("Google did not answer in time, so try again", said.message)
     }
 
     @Test fun aSignInForSomethingElseIsRefused() {

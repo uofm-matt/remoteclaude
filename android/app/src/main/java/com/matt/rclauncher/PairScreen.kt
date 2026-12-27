@@ -44,30 +44,31 @@ internal class PairViewModel(application: Application) : AndroidViewModel(applic
     var trying by mutableStateOf(false)
         private set
 
-    fun signIn(activity: Context) = pair { server -> app.signIn(activity, server) }
+    fun signIn(activity: Context) = attempt { server -> app.signIn(activity, server) }
 
     fun connect() {
         val device = deviceToken(token)
-        pair(if (device == null) "That is not a device token. It starts with rcd_" else null) { server ->
+        attempt(if (device == null) "That is not a device token. It starts with rcd_" else null) { server ->
             val pairing = Pairing(server, device!!)
             try {
                 app.connect(pairing).status()
             } catch (e: ServerProblem) {
                 throw if (e.status == 401) ServerProblem(401, "The server does not know this token", e) else e
             }
-            pairing
+            app.pair(pairing)
         }
     }
 
-    /** Keeps what [find] gives, which has to be a pairing that works. */
-    private fun pair(wrong: String? = null, find: suspend (HttpUrl) -> Pairing) {
+    /** One at a time: a second tap can come before the buttons are off. */
+    private fun attempt(wrong: String? = null, pair: suspend (HttpUrl) -> Unit) {
+        if (trying) return
         val server = serverUrl(address)
         problem = if (server == null) "The address has to be https, like https://192.168.1.10:8788" else wrong
         if (server == null || problem != null) return
         trying = true
         viewModelScope.launch {
             try {
-                app.pair(find(server))
+                pair(server)
                 token = ""
             } catch (e: IOException) {  // the server's side or the phone's
                 problem = e.message

@@ -146,7 +146,7 @@ internal class LauncherViewModel(application: Application) : AndroidViewModel(ap
             try {
                 request(server)
             } catch (e: IOException) {  // the server's side or the phone's
-                say("\u2717 $project: ${e.message}")
+                if (server === app.server.value) say("\u2717 $project: ${e.message}")
             } finally {
                 current.update { it.copy(busy = it.busy - project) }
             }
