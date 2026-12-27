@@ -306,6 +306,24 @@ func TestTwoLoginsLeaveOneToken(t *testing.T) {
 	}
 }
 
+// The same at the narrowest point, where a second login must wait until the first has saved its token.
+func TestALoginHoldsTheLockWhileItSaves(t *testing.T) {
+	w := newLoginWorld(t)
+	held := false
+	w.admitted = func() {
+		f, err := os.Open(w.cfg.loginFile() + ".lock")
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer f.Close()
+		held = errors.Is(syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB), syscall.EWOULDBLOCK)
+	}
+	if err := w.run(); err != nil || !held {
+		t.Error("held:", held, err)
+	}
+}
+
 func TestABrowserThatStaysOpenHoldsNothingUp(t *testing.T) {
 	w := newLoginWorld(t)
 	closed := make(chan struct{})
