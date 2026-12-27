@@ -6,6 +6,7 @@ import com.matt.rclauncher.api.models.SessionKind
 import com.matt.rclauncher.api.models.SettingsRequest
 import com.matt.rclauncher.api.models.StopRequest
 import java.io.File
+import java.net.URL
 import java.net.UnknownServiceException
 import java.security.KeyStore
 import java.security.cert.CertificateFactory
@@ -178,6 +179,44 @@ class ServerContractTest {
         val stranger = Server(pairing("rcd_" + "x".repeat(43)), client(trust(world("RC_TLS_CA"))))
         refused(401) { stranger.status() }
         refused(401) { stranger.download("hello.txt") { } }
+    }
+
+    private fun phone(token: String = newDeviceToken()) = Server(pairing(token), client(trust(world("RC_TLS_CA"))))
+
+    /** What Google would answer, for the owner of this world. */
+    private fun google(nonce: String) = URL("${world("RC_GOOGLE")}/sign?$nonce").readText()
+
+    @Test fun aSignInMakesATokenOfThePhonesOwnWork() = runBlocking<Unit> {
+        val phone = phone()
+        refused(401) { phone.status() }
+        phone.signIn("a phone") { client, nonce -> assertEquals("web.apps.googleusercontent.com", client); google(nonce) }
+        assertNotNull(phone.status().tokenExpiresAt)
+        phone.signIn("a phone") { _, nonce -> google(nonce) }  // as after an answer that got lost
+        phone.endPairing()
+        refused(401) { phone.status() }
+        refused(409) { phone.signIn("a phone") { _, nonce -> google(nonce) } }
+    }
+
+    @Test fun aSignInForSomethingElseIsRefused() {
+        val phone = phone()
+        refused(403) { phone.signIn("a phone") { _, _ -> google("another-nonce") } }
+        refused(403) { phone.signIn("a phone") { _, _ -> "x" } }
+        refused(401) { phone.status() }
+        assertThrows(PhoneProblem::class.java) { runBlocking { phone.signIn("a phone") { _, _ -> throw PhoneProblem("closed") } } }
+    }
+
+    @Test fun aRenewedServerGoesOnWithTheNewerToken() = runBlocking<Unit> {
+        val server = phone()
+        refused(401) { server.status() }
+        server.renew(pairing())
+        server.status()
+        assertThrows(IllegalArgumentException::class.java) { server.renew(Pairing("https://box.local".toHttpUrl(), "rcd_x")) }
+    }
+
+    @Test fun aComputerWithoutGoogleSaysSo() {
+        // no token of this app's looks like this one, and the server says 401 to both
+        val said = refused(401) { phone("rcd_" + "x".repeat(20)).signIn("a phone") { _, nonce -> google(nonce) } }
+        assertEquals("The computer is not set up for signing in with Google", said.message)
     }
 
     @Test fun aCertificateFromAnotherCaIsRefused() {

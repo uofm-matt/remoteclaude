@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Pull the latest CI-built debug APK and (re)install it on the connected phone.
+# Pull the latest CI-built APK and (re)install it on the connected phone.
 #
 # CI builds are signed with the stable keystore (KEYSTORE_* secrets), so `adb install -r`
 # updates in place and app data (the pasted token, cookies, icon) survives; it only
@@ -17,7 +17,7 @@ PKG="com.matt.rclauncher"
 ACT="$PKG/.MainActivity"
 REPO="uofm-matt/remoteclaude"
 WF="android.yml"
-ART="remote-control-debug-apk"
+ART="remote-control-apk"
 
 usage() { echo "usage: $0 [--watch [seconds]] [--build] [--local <apk>] [--no-launch]"; exit 2; }
 

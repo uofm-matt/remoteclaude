@@ -33,15 +33,19 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.OutputStream
 import java.net.InetAddress
+import java.net.Socket
+import java.net.URI
 import java.util.concurrent.TimeUnit
 import javax.crypto.KeyGenerator
 import javax.net.ssl.SSLSocket
 import kotlin.random.Random
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.conscrypt.Conscrypt
@@ -49,6 +53,7 @@ import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -72,10 +77,27 @@ class PhoneTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val app = context.applicationContext as RcApp
     private val pairing = Pairing(base.toHttpUrl(), token)
+    private val google = URI(arguments.getString("google")!!)
     private var activity: ActivityScenario<MainActivity>? = null
 
+    /** Google's answer for the owner of the sealed world. By hand, as the app speaks no plain HTTP. */
+    private fun signed(nonce: String): String = Socket(google.host, google.port).use {
+        it.getOutputStream().write("GET /sign?$nonce HTTP/1.0\r\n\r\n".toByteArray())
+        it.getInputStream().readBytes().decodeToString().substringAfter("\r\n\r\n")
+    }
+
+    /** Pairs with a token of its own, for a test that ends it. */
+    private fun signIn() = runBlocking { app.pair(app.signIn(context, base.toHttpUrl())) }
+
+    private fun refused(pairing: Pairing) = runBlocking {
+        withTimeout(10_000) {
+            while (runCatching { app.connect(pairing).status() }.exceptionOrNull().let { (it as? ServerProblem)?.status != 401 }) delay(100)
+        }
+    }
+
     @Before fun startOver() {
-        app.unpair()
+        app.unpair()  // which does not end the token that the tests share
+        app.google = { _, _, nonce -> withContext(Dispatchers.IO) { signed(nonce) } }
         app.choices.update { Choices() }
         // the system's own "add to home screen" dialog would cover the app
         context.getSharedPreferences("rc", 0).edit { putBoolean("pinned", true) }
@@ -248,8 +270,63 @@ class PhoneTest {
         waitForNo(hasContentDescription("close from-phone-${Build.VERSION.SDK_INT}"))
     }
 
+    @Test fun signingInWithGooglePairsThePhone() {
+        app.google = { _, _, _ -> throw PhoneProblem("Google did not sign you in: closed") }
+        open()
+        waitFor(hasText("Pair this phone"))
+        screen.onNode(hasSetTextAction() and hasText("Server address")).performTextReplacement(base)
+        tap(hasText("Sign in with Google"))
+        waitFor(hasText("Google did not sign you in: closed"))
+        picture("7-sign-in-refused")
+        app.google = { _, client, nonce -> assertEquals("web.apps.googleusercontent.com", client); withContext(Dispatchers.IO) { signed(nonce) } }
+        tap(hasText("Sign in with Google"))
+        waitFor(hasText("alpha"))
+        assertEquals(app.server.value!!.pairing, PairingStore(context).load())
+        assertNotEquals(token, app.server.value!!.pairing.token)
+    }
+
+    @Test fun aTokenThatHasEndedIsReplacedInPlace() {
+        signIn()
+        val first = app.server.value!!.pairing
+        runBlocking { app.connect(first).endPairing() }
+        open()
+        waitFor(hasText("does not know this phone's token", substring = true))
+        picture("8-sign-in-again")
+        tap(hasText("Sign in again"))
+        waitFor(hasText("alpha"))
+        waitForNo(hasText("Sign in again"))
+        assertNotEquals(first, app.server.value!!.pairing)
+        assertEquals(app.server.value!!.pairing, PairingStore(context).load())
+    }
+
+    @Test fun signingInAgainEndsTheOldTokenAndTransfersGoOn() {
+        val bytes = Random(2).nextBytes(3_000_000)
+        val name = "renewed-${Build.VERSION.SDK_INT}.bin"
+        val uri = fileOnPhone(name, bytes)
+        signIn()
+        Wire(base.toHttpUrl()).use { wire ->
+            val first = Pairing(wire.address, app.server.value!!.pairing.token)
+            app.pair(first)
+            wire.breaksAfter(1_500_000)  // so the rest of the file needs the newer token
+            wire.holdsAfter = 1_000_000
+            assertTrue(TransferService.upload(context, listOf(uri, other("stream", "second.bin")), ""))
+            assertTrue(wire.held.await(20, TimeUnit.SECONDS))
+            runBlocking { withContext(Dispatchers.Main) { app.signInAgain(context) } }
+            refused(first)
+            wire.goOn.countDown()
+            runBlocking { withTimeout(60_000) { Transfers.batch.first { !it.active && it.ended.size == 2 } } }
+        }
+        assertEquals(emptyList<Outcome>(), Transfers.batch.value.failed)
+        assertArrayEquals(bytes, onServer(name))
+        assertArrayEquals(OtherApp.content(), onServer("second.bin"))
+        remove(name)
+        remove("second.bin")
+        context.contentResolver.delete(uri, null, null)
+    }
+
     @Test fun settingsReachTheServer() {
-        app.pair(pairing)
+        signIn()
+        val mine = app.server.value!!.pairing
         open()
         tap(hasText("settings"))
         waitFor(isDialog())
@@ -265,6 +342,7 @@ class PhoneTest {
         runBlocking { withTimeout(10_000) { while (app.server.value!!.status().settings.fork != was) delay(100) } }
         tap(hasText("Pair again"))
         waitFor(hasText("Pair this phone"))
+        refused(mine)
     }
 
     @Test fun aProjectFolderComesAndGoes() {

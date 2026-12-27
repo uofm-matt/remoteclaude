@@ -17,6 +17,7 @@ on:
       - 'android/*.sh'
       - 'api/v1.yaml'
       - 'go/**'
+      - 'tests/contract/google.py'
       - 'tests/contract/world.py'
       - '.github/workflows/android.yml'
   pull_request:
@@ -28,6 +29,7 @@ on:
       - 'android/*.sh'
       - 'api/v1.yaml'
       - 'go/**'
+      - 'tests/contract/google.py'
       - 'tests/contract/world.py'
       - '.github/workflows/android.yml'
 
@@ -70,7 +72,7 @@ jobs:
       - name: Unit tests, and the client against a real Go server
         run: ./android/contract-test.sh
 
-      - name: Build debug APK
+      - name: Build the APK
         working-directory: android
         env:
           # No auth token: the repo is public and artifacts are world-downloadable, so CI
@@ -86,7 +88,7 @@ jobs:
         run: |
           echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/rc.keystore"
           export KEYSTORE_FILE="$RUNNER_TEMP/rc.keystore"
-          gradle assembleDebug --stacktrace
+          gradle assembleRelease --stacktrace
 
       - name: Guard — the APK trusts the private CA alone, and holds no key
         if: vars.RC_CA_PEM != ''
@@ -94,11 +96,15 @@ jobs:
         env:
           RC_CA_PEM: ${{ vars.RC_CA_PEM }}
         run: |
-          apk=app/build/outputs/apk/debug/app-debug.apk
-          unzip -p "$apk" res/raw/rc_ca.der | openssl x509 -inform DER -noout -fingerprint -sha256 > "$RUNNER_TEMP/in-apk"
+          apk=app/build/outputs/apk/release/app-release.apk
+          aapt2="$ANDROID_HOME/build-tools/37.0.0/aapt2"
+          "$aapt2" dump resources "$apk" > "$RUNNER_TEMP/resources"
+          # a release build gives its files short names, and this table says which is which
+          named() { grep -A1 -E "resource 0x[0-9a-f]+ $1\$" "$RUNNER_TEMP/resources" | sed -nE 's/.*\(file\) ([^ ]+).*/\1/p'; }
+          unzip -p "$apk" "$(named raw/rc_ca)" | openssl x509 -inform DER -noout -fingerprint -sha256 > "$RUNNER_TEMP/in-apk"
           echo "$RC_CA_PEM" | openssl x509 -noout -fingerprint -sha256 > "$RUNNER_TEMP/wanted"
           cmp "$RUNNER_TEMP/in-apk" "$RUNNER_TEMP/wanted"
-          "$ANDROID_HOME/build-tools/37.0.0/aapt2" dump xmltree --file res/xml/network_security_config.xml "$apk" | tee "$RUNNER_TEMP/config"
+          "$aapt2" dump xmltree --file "$(named xml/network_security_config)" "$apk" | tee "$RUNNER_TEMP/config"
           grep -q trust-anchors "$RUNNER_TEMP/config"
           if [ "$(grep -c 'E: certificates' "$RUNNER_TEMP/config")" != 1 ] || grep -Eq '"(system|user)"' "$RUNNER_TEMP/config"; then
             echo '::error::the app trusts something besides the private CA'; exit 1; fi
@@ -106,6 +112,14 @@ jobs:
           unzip -p "$apk" > "$RUNNER_TEMP/whole-apk"
           if grep -aq 'PRIVATE KEY-' "$RUNNER_TEMP/whole-apk"; then
             echo '::error::a private key is in the APK'; exit 1; fi
+
+      - name: Guard — a cable does not open the app's data
+        working-directory: android
+        run: |
+          "$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging app/build/outputs/apk/release/app-release.apk > "$RUNNER_TEMP/badging"
+          grep '^package:' "$RUNNER_TEMP/badging"
+          if grep -q application-debuggable "$RUNNER_TEMP/badging"; then
+            echo '::error::the APK is a debug build'; exit 1; fi
 
       - name: Guard — no auth token can reach the APK
         working-directory: android
@@ -116,15 +130,15 @@ jobs:
             echo '::error::RC_TOKEN buildConfigField is back in build.gradle.kts'; exit 1; fi
           if grep -rn 'secrets[.]RC_TOKEN' ../.github/workflows/; then
             echo '::error::a workflow references an RC_TOKEN secret again'; exit 1; fi
-          if unzip -p app/build/outputs/apk/debug/app-debug.apk 'classes*.dex' | strings | grep -qx 'RC_TOKEN'; then
+          if unzip -p app/build/outputs/apk/release/app-release.apk 'classes*.dex' | strings | grep -qx 'RC_TOKEN'; then
             echo '::error::RC_TOKEN symbol present in the shipped dex'; exit 1; fi
           echo "guard OK: no token field, no secret wiring, dex clean"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: remote-control-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: remote-control-apk
+          path: android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 7
 

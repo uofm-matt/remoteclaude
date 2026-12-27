@@ -9,11 +9,10 @@ import unittest
 from datetime import UTC, datetime, timedelta
 
 from tests.contract import spec
-from tests.contract.google import ANDROID, OWNER, WEB, b64
+from tests.contract.google import ANDROID, HERE, WEB, b64, settings
 from tests.contract.world import DEVICE_TOKEN, OTHER_DEVICE_TOKEN, World
 
 LIFE = timedelta(days=90)
-HERE = "127.0.0.0/24"
 ELSEWHERE = "10.9.9.0/24"
 
 
@@ -22,10 +21,7 @@ def new_token() -> str:
 
 
 def google_on(world: World, home: str = HERE) -> None:
-    settings = {"web_client": WEB, "android_client": ANDROID, "email": OWNER}
-    (world.config / "google.json").write_text(
-        json.dumps(settings | {"home": [home], "not_home": []})
-    )
+    (world.config / "google.json").write_text(settings(home))
 
 
 class PairingRules:

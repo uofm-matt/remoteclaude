@@ -127,7 +127,7 @@ token opens everything and then crosses your network in plain HTTP. A re-run kee
 It builds the Go server into `~/.local/bin/rcgo` and runs it beside the launcher, which keeps
 running untouched on 8787. The first run stops and prints the `rcgo cert` command to make the
 certificate; run that, then this again. The app trusts the certificate only if its build had the
-CA (`android/README.md`). Pair a phone with `~/.local/bin/rcgo token new <name>`, which prints a
+CA (`android/README.md`). Pair a phone with Google (below), or with `~/.local/bin/rcgo token new <name>`, which prints a
 device token once. `rcgo token list` and `rcgo token revoke` need no restart. A token ends 90 days
 after it was made, and the list says when.
 
@@ -145,7 +145,10 @@ after it was made, and the list says when.
 
 ### Signing a phone in with Google
 
-The server can do it. The app has no button for it yet, so pasting a token is the only way in today.
+In the app: check the address and tap **Sign in with Google**, at home and with Tailscale off. After
+that the phone works from anywhere for 90 days. In the last 30 of them the app offers **Sign in
+again**, which has to be at home too. Pasting a token (`rcgo token new <name>`) stays as the other
+way in. The computer has to be set up for it once, as follows.
 
 Google needs a project of type Personal with a Web client and an Android client (`api/login.md`,
 "Building it"). Then, on the computer:

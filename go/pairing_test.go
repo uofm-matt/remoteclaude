@@ -17,6 +17,7 @@ import (
 	"net/netip"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -360,5 +361,12 @@ func TestTwentyWritersLoseNothing(t *testing.T) {
 	wg.Wait()
 	if f, err := readDevices(path); err != nil || len(f.Devices) != 20 {
 		t.Error(len(f.Devices), err)
+	}
+}
+
+// The same example is in the app's PairingTest.kt, so that the two sides cannot drift apart.
+func TestTheNonceIsTheOneThePhoneWorksOut(t *testing.T) {
+	if n := pairingNonce([]byte("certificate"), "challenge", "rcd_"+strings.Repeat("A", 43)); n != "-u5DpB3U_D_uwCeofbm59SGtje3MzIje9EI9thH-1nY" {
+		t.Error(n)
 	}
 }

@@ -9,8 +9,10 @@ not talk to the Python launcher, whose web page stays as it is for browsers.
 
 ## What is where
 
-- `Server.kt`: the thirteen requests. `Pairing.kt`, `PairingStore.kt`: the address and the device
+- `Server.kt`: the sixteen requests. `Pairing.kt`, `PairingStore.kt`: the address and the device
   token, which is encrypted with a key that never leaves the phone's Keystore.
+- `SignIn.kt`: signing in with Google (`api/login.md`). The phone makes the token, and Google's
+  answer makes the computer turn it on.
 - `PhoneTls.kt`: TLS by the Conscrypt in the app, because the one in today's phones does not
   offer the post-quantum key exchange X25519MLKEM768. Android's own trust rules still decide
   which certificate is good.
@@ -26,7 +28,7 @@ not talk to the Python launcher, whose web page stays as it is for browsers.
 
 ## Sideload from CI (no Android toolchain)
 
-The `Android APK` GitHub Actions workflow builds the debug APK on every push that
+The `Android APK` GitHub Actions workflow builds the APK on every push that
 touches the app, so you never need the SDK on the Mac. With the phone plugged in and
 USB debugging on, `sideload.sh` pulls the newest build and installs it:
 
@@ -66,7 +68,8 @@ Studio.
   gradle wrapper            # one-time, needs a system Gradle >= 9.6
   ./gradlew assembleDebug
   ```
-  APK lands at `app/build/outputs/apk/debug/app-debug.apk`.
+  APK lands at `app/build/outputs/apk/debug/app-debug.apk`. Signing in with Google works only in an
+  APK signed with the key that Google knows, so not in this one.
 - **After changing a dependency:** `gradle/verification-metadata.xml` holds the checksum of
   every library and plugin, and a build stops at one it does not list. Write them again on
   Linux, which is where CI builds, and read the diff. The empty Gradle home matters: a filled
@@ -82,7 +85,7 @@ Studio.
 - `./android/contract-test.sh`: the JVM tests, with `Server.kt` talking to a real Go server in
   the contract suite's sealed world. `ServerAnswersTest` covers answers that server never gives.
 - `./android/device-test.sh`: the whole app on an emulator against such a server, screens
-  included. It replaces and then removes the app on the connected device, so never run it with
+  included, with `tests/contract/google.py` in Google's place. It replaces and then removes the app on the connected device, so never run it with
   your own phone plugged in.
 
 CI runs both, the second on Android 10 and 16, also when only `api/v1.yaml` or `go/` changes.
@@ -105,12 +108,18 @@ install over the old one (uninstall first, which loses the pairing).
 
 ## First run
 
-1. On the computer: `~/.local/bin/rcgo token new phone`. It prints the token once.
-2. In the app: check the address (`https://<mac-lan-ip>:8788`) and paste the token.
+Check the address (`https://<mac-lan-ip>:8788`) and tap **Sign in with Google**, at home and with
+Tailscale off. The computer has to be set up for it once (`RUNBOOK.md`, "Signing a phone in with
+Google"). Without that, run `~/.local/bin/rcgo token new phone` on the computer, which prints a
+token once, and paste it.
+
+Either way it lasts 90 days. In the last 30 the app offers **Sign in again**, and transfers go on
+meanwhile.
 
 An app that was a web view offers the address it used before, and forgets the launcher's token
 at its first start. `rcgo token list` shows the devices and `rcgo token revoke` ends one; the
-app then says so, and **settings → Pair again** takes a new token.
+app then says so and offers to sign in again. **settings → Pair again** leaves the computer and ends
+this phone's token there.
 
 CI APKs hold no token: this repo is public and any logged-in GitHub user can download workflow
 artifacts. A CI step fails the build if a token field or secret ever comes back.
@@ -127,5 +136,7 @@ address. The Mac still runs no Tailscale.
   variable from `ca.key` or `server.pem`.
 - The app targets SDK 34 on purpose. 35 limits background transfers to 6 hours a day, and 37
   asks before the app may reach the local network.
-- Libraries: Jetpack Compose, OkHttp, kotlinx-serialization and Conscrypt. The launcher itself
+- CI's APK is a release build, so nobody with a cable can read the app's data out of it.
+- Libraries: Jetpack Compose, OkHttp, kotlinx-serialization, Conscrypt, and for signing in
+  Credential Manager and Google's `googleid`. The launcher itself
   stays stdlib-only.

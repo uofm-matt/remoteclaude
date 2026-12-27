@@ -1,5 +1,6 @@
 package com.matt.rclauncher
 
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -65,6 +66,9 @@ import com.matt.rclauncher.api.models.SessionKind
 import com.matt.rclauncher.api.models.SessionState
 import com.matt.rclauncher.api.models.Status
 import com.matt.rclauncher.api.models.StopRequest
+import java.time.OffsetDateTime
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
@@ -82,6 +86,7 @@ internal fun LauncherScreen(model: LauncherViewModel, app: RcApp, onFiles: () ->
     val snacks = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val owner = LocalLifecycleOwner.current
+    val activity = LocalActivity.current
 
     LaunchedEffect(owner) { owner.repeatOnLifecycle(Lifecycle.State.RESUMED) { model.poll() } }
     LaunchedEffect(model) { model.messages.collectLatest { snacks.show(it) } }
@@ -120,6 +125,13 @@ internal fun LauncherScreen(model: LauncherViewModel, app: RcApp, onFiles: () ->
         ) {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(12.dp, 0.dp, 12.dp, 48.dp)) {
                 state.problem?.let { item(key = "problem") { Banner(it.explained()) } }
+                val ends = status?.signInEnds(OffsetDateTime.now())
+                if (ends != null || state.problem?.status == 401) {
+                    item(key = "sign in") {
+                        if (ends != null) Quiet("This phone is signed in until ${DAY.format(ends.atZoneSameInstant(ZoneId.systemDefault()))}. You can sign in again at home.")
+                        TextButton({ activity?.let(model::signInAgain) }, enabled = LauncherViewModel.SIGN_IN !in state.busy) { Text("Sign in again") }
+                    }
+                }
                 if (status == null) {
                     if (state.problem == null) item(key = "wait") { Quiet("connecting\u2026") }
                     return@LazyColumn
@@ -183,6 +195,7 @@ internal fun LauncherScreen(model: LauncherViewModel, app: RcApp, onFiles: () ->
     }
 }
 
+private val DAY = DateTimeFormatter.ofPattern("MMMM d")
 internal val ROW = RoundedCornerShape(11.dp)
 
 /** Shows [message] at once: the newest matters more than one that is still up. */
@@ -192,7 +205,7 @@ internal suspend fun SnackbarHostState.show(message: String) {
 }
 
 internal fun ServerProblem.explained(): String =
-    if (status == 401) "The server does not know this phone's token any more. Pair again in settings." else message.orEmpty()
+    if (status == 401) "The server does not know this phone's token any more. Sign in again, or pair again in settings." else message.orEmpty()
 
 @Composable
 internal fun Banner(text: String) = Text(
