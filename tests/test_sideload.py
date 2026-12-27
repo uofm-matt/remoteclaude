@@ -11,6 +11,7 @@ from pathlib import Path
 
 SCRIPT = Path(__file__).resolve().parent.parent / "android/sideload.sh"
 MISMATCH = "Failure [INSTALL_FAILED_UPDATE_INCOMPATIBLE: signatures do not match]"
+OLDER = "Failure [INSTALL_FAILED_VERSION_DOWNGRADE: Downgrade detected]"
 REFUSED = "Failure [INSTALL_FAILED_USER_RESTRICTED: Install canceled by user]"
 
 
@@ -151,6 +152,14 @@ esac
         self.assertEqual(done.returncode, 1)
         self.assertIn("still has the previous build", done.stdout)
         self.assertEqual(len(self.called("adb install")), 1)
+
+    def test_an_older_build_does_not_remove_the_app(self):
+        # which would take the pairing with it, and leave its token valid on the computer
+        self.stub("adb", f'case "$1" in install) echo "{OLDER}"; exit 1 ;; esac\n')
+        done = self.sideload()
+        self.assertEqual(done.returncode, 1)
+        self.assertEqual(self.called("adb uninstall"), [])
+        self.assertIn("newer build", done.stdout)
 
     def test_a_reinstall_counts_only_when_it_worked(self):
         for answer, code, says in (

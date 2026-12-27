@@ -197,6 +197,28 @@ class ServerContractTest {
         refused(409) { phone.signIn("a phone") { _, nonce -> google(nonce) } }
     }
 
+    /** `rcgo cert` ran, and the connection the phone still has shows the certificate from before. */
+    @Test fun aSignInWorksRightAfterTheCertificateIsRenewed() = runBlocking<Unit> {
+        val phone = phone()
+        refused(401) { phone.status() }
+        val folder = File(world("RC_ROOT"))
+        val pem = File(folder, "config/tls/server.pem")
+        val before = pem.readBytes()
+        val newer = File(folder, "newer.pem")
+        // the same name and key, so the one certificate this test trusts vouches for it
+        val made = ProcessBuilder(
+            "openssl", "req", "-x509", "-key", "$folder/key.pem", "-days", "2", "-subj", "/CN=contract",
+            "-addext", "subjectAltName=IP:127.0.0.1", "-out", "$newer",
+        ).inheritIO().start().waitFor()
+        assertEquals(0, made)
+        try {
+            pem.writeText(newer.readText() + File(folder, "key.pem").readText())
+            phone.signIn("a phone") { _, nonce -> google(nonce) }
+        } finally {
+            pem.writeBytes(before)
+        }
+    }
+
     @Test fun aSignInForSomethingElseIsRefused() {
         val phone = phone()
         refused(403) { phone.signIn("a phone") { _, _ -> google("another-nonce") } }
