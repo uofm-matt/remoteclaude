@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -204,7 +205,7 @@ func (s *Server) v1Pair(w http.ResponseWriter, r *http.Request, q url.Values) {
 	case errors.Is(err, errClock):
 		code, why = 409, "this computer's clock and Google's differ too much"
 	case err == nil:
-		switch err = s.admit(who, tok, in.Name); {
+		switch err = s.admit(g, who, tok, in.Name); {
 		case errors.Is(err, errEnded):
 			code, why = 409, "this token has ended, start again"
 		case err != nil && !errors.Is(err, errNotOwner):
@@ -221,11 +222,11 @@ func (s *Server) v1Pair(w http.ResponseWriter, r *http.Request, q url.Values) {
 }
 
 // admit is the only way in, and it only ever adds. Everything is decided under the file lock.
-func (s *Server) admit(who claims, tok, name string) error {
+func (s *Server) admit(g googleFile, who claims, tok, name string) error {
 	sum := hashOf(tok)
 	return updateDevices(s.cfg.deviceFile(), func(f *deviceFile) error {
-		g, on := s.google() // again: it may have changed while Google was asked
-		if !on {
+		// g was read before Google was asked, and who and the caller's address were held against it
+		if now, on := s.google(); !on || !reflect.DeepEqual(now, g) {
 			return errNotOwner
 		}
 		// another address in google.json means another owner: the old account may be the stolen one

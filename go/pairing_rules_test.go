@@ -383,11 +383,13 @@ func TestAForgeryDoesNotHoldUpTheOwner(t *testing.T) {
 	}
 }
 
-// Who the owner is counts at the moment a phone is let in, not when its sign-in began.
-func TestASignInUnderWayDoesNotOutliveItsOwner(t *testing.T) {
+// The settings count at the moment a phone is let in, not only when its sign-in began.
+func TestASignInUnderWayDoesNotOutliveItsSettings(t *testing.T) {
 	for name, then := range map[string]string{
 		"another owner": `{"web_client":"web","android_client":"app","email":"new@gmail.com","home":["127.0.0.0/24"]}`,
 		"turned off":    `{"email":"owner@gmail.com"}`,
+		"another home":  `{"web_client":"web","android_client":"app","email":"owner@gmail.com","home":["10.1.2.0/24"]}`,
+		"another app":   `{"web_client":"web","android_client":"app2","email":"owner@gmail.com","home":["127.0.0.0/24"]}`,
 	} {
 		w, g := newV1World(t), fakeGoogle(t)
 		mac := w.certified()
