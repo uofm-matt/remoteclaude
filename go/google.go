@@ -51,11 +51,13 @@ type keySet struct {
 	client *http.Client // has a timeout and follows no redirect
 	now    func() time.Time
 
-	mu      sync.Mutex
+	mu      sync.Mutex // for the next two, and never held while Google is asked
 	keys    map[string]*rsa.PublicKey
 	expires time.Time
-	fetched time.Time // the last try, also one that failed
-	failed  error     // how it failed
+
+	asking  sync.Mutex // one fetch at a time, and for the next two
+	fetched time.Time  // the last try, also one that failed
+	failed  error      // how it failed
 }
 
 // takeKeysFrom is for the contract suite, which signs with a key of its own. Only this computer can
@@ -72,17 +74,29 @@ func (s *keySet) takeKeysFrom(address string) error {
 	return nil
 }
 
-func (s *keySet) key(ctx context.Context, kid string) (*rsa.PublicKey, error) {
+// cached is the key that is at hand, or nil, and whether there are any.
+func (s *keySet) cached(kid string) (k *rsa.PublicKey, have bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	now := s.now()
-	k, known := s.keys[kid]
-	if known && now.Before(s.expires) {
+	if !s.now().Before(s.expires) {
+		return nil, false
+	}
+	return s.keys[kid], true
+}
+
+func (s *keySet) key(ctx context.Context, kid string) (*rsa.PublicKey, error) {
+	if k, _ := s.cached(kid); k != nil { // without waiting for a fetch that someone else caused
+		return k, nil
+	}
+	s.asking.Lock()
+	defer s.asking.Unlock()
+	k, have := s.cached(kid)
+	if k != nil {
 		return k, nil
 	}
 	// an unknown kid may be a new key, but a made-up one must not cause a fetch per request
-	wait := 10 * time.Second
-	if now.Before(s.expires) {
+	now, wait := s.now(), 10*time.Second
+	if have {
 		wait = time.Minute
 	}
 	if now.Sub(s.fetched) < wait {
@@ -96,8 +110,10 @@ func (s *keySet) key(ctx context.Context, kid string) (*rsa.PublicKey, error) {
 		return nil, s.failed
 	}
 	s.failed = nil
+	s.mu.Lock()
 	s.keys, s.expires = keys, now.Add(age)
-	if k, known = keys[kid]; !known {
+	s.mu.Unlock()
+	if k = keys[kid]; k == nil {
 		return nil, errNoKey
 	}
 	return k, nil
@@ -105,10 +121,7 @@ func (s *keySet) key(ctx context.Context, kid string) (*rsa.PublicKey, error) {
 
 // ready is an error when there are no keys and none can be fetched.
 func (s *keySet) ready(ctx context.Context) error {
-	s.mu.Lock()
-	cached := s.now().Before(s.expires)
-	s.mu.Unlock()
-	if cached {
+	if _, have := s.cached(""); have {
 		return nil
 	}
 	if _, err := s.key(ctx, ""); errors.Is(err, errNoKeys) {
