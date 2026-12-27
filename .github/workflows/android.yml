@@ -109,9 +109,9 @@ jobs:
           "$aapt2" dump xmltree --file AndroidManifest.xml "$apk" > "$RUNNER_TEMP/manifest"
           grep -q "networkSecurityConfig([^)]*)=@$(id xml/network_security_config)\$" "$RUNNER_TEMP/manifest"
           # and it says this and nothing else: any other way to trust a CA is one line more
-          "$aapt2" dump xmltree --file "$(named xml/network_security_config)" "$apk" | sed 's/ (line=.*//; s/^ *//' > "$RUNNER_TEMP/config"
-          printf '%s\n' 'E: network-security-config' 'E: base-config' 'A: cleartextTrafficPermitted=false' \
-            'E: trust-anchors' 'E: certificates' "A: src=@$(id raw/rc_ca)" | diff - "$RUNNER_TEMP/config"
+          "$aapt2" dump xmltree --file "$(named xml/network_security_config)" "$apk" | sed 's/ (line=.*//' > "$RUNNER_TEMP/config"
+          printf '%s\n' 'E: network-security-config' '    E: base-config' '      A: cleartextTrafficPermitted=false' \
+            '        E: trust-anchors' '            E: certificates' "              A: src=@$(id raw/rc_ca)" | diff - "$RUNNER_TEMP/config"
           # by way of a file: grep -q closing a pipe early would read as "no key" under pipefail
           unzip -p "$apk" > "$RUNNER_TEMP/whole-apk"
           if grep -aq 'PRIVATE KEY-' "$RUNNER_TEMP/whole-apk"; then
