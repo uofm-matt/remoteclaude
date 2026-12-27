@@ -313,7 +313,7 @@ paths:
         "409":
           description: |
             Start again with a new token: the challenge is too old, the token has ended, the
-            computer cannot reach Google, or its clock is wrong.
+            computer cannot reach Google or read its certificate, or its clock is wrong.
           content:
             application/problem+json:
               schema: {$ref: "#/components/schemas/Problem"}

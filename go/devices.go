@@ -37,10 +37,11 @@ type device struct {
 
 const tokenLife = 90 * 24 * time.Hour
 
-// end is when the token stops working, and the zero time for a date that does not parse.
+// end is when the token stops working, and the zero time for a date that does not parse or that is
+// still to come, which would give it more than its 90 days. A day is for a clock that was off.
 func (d device) end() time.Time {
 	made, err := time.Parse(time.RFC3339, d.Created)
-	if err != nil {
+	if err != nil || time.Until(made) > 24*time.Hour {
 		return time.Time{}
 	}
 	return made.Add(tokenLife)
@@ -54,8 +55,9 @@ func hashOf(tok string) string {
 }
 
 type deviceFile struct {
-	Owner   string   `json:"owner,omitempty"` // the Google account id of the first sign-in
-	Devices []device `json:"devices"`
+	Owner      string   `json:"owner,omitempty"`       // the Google account id of the first sign-in
+	OwnerEmail string   `json:"owner_email,omitempty"` // what google.json named then
+	Devices    []device `json:"devices"`
 }
 
 func (c *Config) deviceFile() string {
@@ -96,7 +98,8 @@ func (s *Server) tokenEnd(tok string) (end time.Time) {
 
 func (s *Server) deviceFor(tok string) bool { return !s.tokenEnd(tok).IsZero() }
 
-// updateDevices is the only way to change the file: the server and `rcgo token` both write it.
+// updateDevices is the only way to change the file: the server and `rcgo token` both write it. No
+// entry is ever dropped, because a token the file has forgotten could be paired again.
 // The lock is a file of its own, because saving replaces the device file.
 func updateDevices(path string, change func(*deviceFile) error) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -117,7 +120,6 @@ func updateDevices(path string, change func(*deviceFile) error) error {
 	if err := change(&f); err != nil {
 		return err
 	}
-	f.Devices = slices.DeleteFunc(f.Devices, func(d device) bool { return time.Now().After(d.end().Add(tokenLife)) })
 	return saveDevices(path, f)
 }
 

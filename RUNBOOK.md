@@ -151,13 +151,14 @@ Google needs a project of type Personal with a Web client and an Android client 
 "Building it"). Then, on the computer:
 
 ```sh
-~/.local/bin/rcgo google set --web <id> --android <id> --email <you>@gmail.com --home 192.0.2.0/24 --not-home 192.0.2.1
+~/.local/bin/rcgo google set --web <id> --android <id> --email <you>@gmail.com --home 192.168.0.0/24 --not-home 192.168.0.1
 ```
 
 `--home` is where a phone may sign in. `--not-home` takes addresses out of it: the router, when it
 stands in for VPN devices, and any machine that is on the network but not in the house. Nothing in
 the file is a secret, and no restart is needed. The first sign-in from that address fixes the
-account. Deleting `~/.config/rc-launcher/google.json` turns it off, and paired phones keep working.
+account. Naming another address ends that: the old account can no longer sign a phone in, but phones
+it has signed in work until you revoke them (`rcgo token list`, `rcgo token revoke <id>`). Deleting `~/.config/rc-launcher/google.json` turns it off, and paired phones keep working.
 
 ### A lost phone
 

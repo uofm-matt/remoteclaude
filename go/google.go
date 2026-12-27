@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"crypto"
 	"crypto/rsa"
@@ -27,7 +28,8 @@ const (
 )
 
 var (
-	errNoKeys = errors.New("Google's keys cannot be fetched")
+	errNoKeys = errors.New("no keys from Google")
+	errNoKey  = errors.New("signed with a key Google does not have")
 	errClock  = errors.New("not valid at this computer's time")
 )
 
@@ -53,6 +55,7 @@ type keySet struct {
 	keys    map[string]*rsa.PublicKey
 	expires time.Time
 	fetched time.Time // the last try, also one that failed
+	failed  error     // how it failed
 }
 
 // takeKeysFrom is for the contract suite, which signs with a key of its own. Only this computer can
@@ -83,16 +86,19 @@ func (s *keySet) key(ctx context.Context, kid string) (*rsa.PublicKey, error) {
 		wait = time.Minute
 	}
 	if now.Sub(s.fetched) < wait {
-		return nil, errNoKeys
+		return nil, cmp.Or(s.failed, errNoKey)
 	}
-	s.fetched = now
-	keys, age, err := s.fetch(ctx)
+	// the keys are for everyone, so a caller who hangs up does not stop it
+	keys, age, err := s.fetch(context.WithoutCancel(ctx))
+	s.fetched = s.now()
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errNoKeys, err)
+		s.failed = fmt.Errorf("%w: %w", errNoKeys, err)
+		return nil, s.failed
 	}
+	s.failed = nil
 	s.keys, s.expires = keys, now.Add(age)
 	if k, known = keys[kid]; !known {
-		return nil, errors.New("unknown key")
+		return nil, errNoKey
 	}
 	return k, nil
 }

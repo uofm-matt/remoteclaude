@@ -13,8 +13,8 @@ from tests.contract.google import ANDROID, OWNER, WEB, b64
 from tests.contract.world import DEVICE_TOKEN, OTHER_DEVICE_TOKEN, World
 
 LIFE = timedelta(days=90)
-HERE = "127.0.0.0/8"
-ELSEWHERE = "192.0.2.0/24"
+HERE = "127.0.0.0/24"
+ELSEWHERE = "10.9.9.0/24"
 
 
 def new_token() -> str:
@@ -120,10 +120,12 @@ class PairingRules:
 
     def test_a_challenge_this_server_did_not_make_is_a_409(self):
         token = new_token()
+        real = self.start(token).json["challenge"]
         for challenge in (
             "x",
             b64(bytes(40)),
-            self.start(token).json["challenge"][:-1],
+            real[:-1],
+            real[:20] + ("B" if real[20] == "A" else "A") + real[21:],
         ):
             signed = self.world.google.sign(self.nonce(token, challenge))
             self.problem(self.send(token, challenge, signed), 409)
