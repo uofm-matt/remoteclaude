@@ -75,7 +75,7 @@ func (w *v1World) as(tok, method, path string, body any) (int, string) {
 
 func (w *v1World) googleOn(home string) {
 	b, _ := json.Marshal(googleFile{Web: "web", Android: "app", Email: "owner@gmail.com",
-		Home: []netip.Prefix{netip.MustParsePrefix(home)}, NotHome: []netip.Addr{netip.MustParseAddr("127.0.0.9")}})
+		Home: []netip.Prefix{netip.MustParsePrefix(home)}})
 	w.write("config/google.json", string(b), 0o600)
 }
 
@@ -136,7 +136,7 @@ func TestPairingWithGoogle(t *testing.T) {
 	get := func(tok, method string) int { c, _ := w.as(tok, method, "/pairing", nil); return c }
 	want("not set up, new token", get(phone, "GET"), 401)
 	want("not set up, known token", get(v1TestToken, "GET"), 404)
-	w.googleOn("127.0.0.0/8")
+	w.googleOn("127.0.0.0/24")
 	want("no token", get("", "GET"), 401)
 	want("a token too short to be random", get("rcd_short", "GET"), 401)
 	want("a new token elsewhere", w.st(phone), 401)
@@ -203,11 +203,11 @@ func TestPairingWithGoogle(t *testing.T) {
 		f.Devices[k].Created = keep
 		_ = saveDevices(w.s.cfg.deviceFile(), f)
 	}
-	w.googleOn("192.0.2.0/24")
+	w.googleOn("10.9.9.0/24")
 	want("away: no challenge for a new phone", get(thief, "GET"), 403)
 	want("away: none for a live one", get(next, "GET"), 403)
 	want("away: a paired phone does not notice", w.st(next), 200)
-	w.googleOn("127.0.0.0/8")
+	w.googleOn("127.0.0.0/24")
 	pairing.keys = &keySet{url: "http://127.0.0.1:1", client: http.DefaultClient, now: time.Now}
 	want("Google out of reach", get(thief, "GET"), 409)
 	want("and a paired phone does not notice", w.st(next), 200)
@@ -217,7 +217,7 @@ func TestPairingWithGoogle(t *testing.T) {
 func TestARevokeIsFinal(t *testing.T) {
 	w, g := newV1World(t), fakeGoogle(t)
 	mac := w.certified()
-	w.googleOn("127.0.0.0/8")
+	w.googleOn("127.0.0.0/24")
 	signIn := func(tok string) (string, string) {
 		ch := w.challenge(tok)
 		return ch, g.sign(map[string]any{"nonce": pairingNonce(mac, ch, tok)})
@@ -271,7 +271,7 @@ func TestARevokeIsFinal(t *testing.T) {
 func TestAnotherMachineCannotPassASignInOn(t *testing.T) {
 	w, g := newV1World(t), fakeGoogle(t)
 	w.certified()
-	w.googleOn("127.0.0.0/8")
+	w.googleOn("127.0.0.0/24")
 	twin, _ := newCert() // the same name, another key
 	tok := fresh()
 	ch := w.challenge(tok) // asked for by the other machine, which shows it to the phone as its own
@@ -325,7 +325,7 @@ func TestTheFirstSignInTakesBothFormsOfVerified(t *testing.T) {
 	for v, code := range map[any]int{true: 204, "true": 204, false: 403, "false": 403, nil: 403} {
 		w, g := newV1World(t), fakeGoogle(t)
 		mac := w.certified()
-		w.googleOn("127.0.0.0/8")
+		w.googleOn("127.0.0.0/24")
 		tok := fresh()
 		ch := w.challenge(tok)
 		if c := w.pair(tok, ch, g.sign(map[string]any{"email_verified": v, "nonce": pairingNonce(mac, ch, tok)})); c != code {

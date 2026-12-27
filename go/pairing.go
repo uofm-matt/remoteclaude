@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -9,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -45,10 +47,37 @@ func (c *Config) googleFile() string {
 
 func (s *Server) google() (g googleFile, on bool) {
 	b, err := os.ReadFile(s.cfg.googleFile())
-	if err != nil || json.Unmarshal(b, &g) != nil {
+	if err != nil {
 		return g, false
 	}
-	return g, g.Web != "" && g.Android != "" && googleVouchesFor(g.Email)
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.DisallowUnknownFields() // a misspelled not_home would make the router home
+	return g, d.Decode(&g) == nil && g.check() == nil
+}
+
+// check holds for the command and for a file written by hand.
+func (g googleFile) check() error {
+	if g.Web == "" || g.Android == "" || g.Web == g.Android {
+		return errors.New("two different client ids are needed")
+	}
+	if !googleVouchesFor(g.Email) {
+		return fmt.Errorf("not a gmail.com address: %q", g.Email)
+	}
+	if len(g.Home) == 0 {
+		return errors.New("no home network")
+	}
+	for _, p := range g.Home {
+		// loopback is this computer alone, which the tests use
+		if a := p.Addr(); !a.Is4() || !a.IsPrivate() && !a.IsLoopback() || p.Bits() < 16 {
+			return fmt.Errorf("home has to be private IPv4 ranges of /16 or smaller, not %s", p)
+		}
+	}
+	for _, a := range g.NotHome {
+		if !slices.ContainsFunc(g.Home, func(p netip.Prefix) bool { return p.Contains(a) }) {
+			return fmt.Errorf("%s is not in the home network, so it needs no exception", a)
+		}
+	}
+	return nil
 }
 
 // googleVouchesFor is true for an address that only Google can hand out. For any other one a Google
@@ -142,15 +171,15 @@ func (s *Server) v1Pair(w http.ResponseWriter, r *http.Request, q url.Values) {
 		s.problem(w, r, 400, "challenge or id_token is missing or too long", false)
 		return
 	}
-	if in.Name == "" || utf8.RuneCountInString(in.Name) > 100 || strings.ContainsFunc(in.Name, func(c rune) bool { return !unicode.IsPrint(c) }) {
-		s.problem(w, r, 400, "name has to be 1 to 100 printable characters", false)
+	if in.Name == "" || utf8.RuneCountInString(in.Name) > 100 || strings.ContainsFunc(in.Name, unicode.IsControl) {
+		s.problem(w, r, 400, "name has to be 1 to 100 characters, none of them a control character", false)
 		return
 	}
 	g, on := s.google()
 	tok := bearer(r)
 	cert, certErr := s.cfg.loadServerCert()
 	switch {
-	case !on || certErr != nil:
+	case !on:
 		s.problem(w, r, 404, "sign-in with Google is not set up on this computer", false)
 		return
 	case s.deviceFor(tok): // sent again after a lost answer
@@ -161,6 +190,9 @@ func (s *Server) v1Pair(w http.ResponseWriter, r *http.Request, q url.Values) {
 		return
 	case !freshChallenge(in.Challenge, time.Now()):
 		s.problem(w, r, 409, "this sign-in took too long, start again", false)
+		return
+	case certErr != nil:
+		s.problem(w, r, 409, "the computer cannot read its certificate now", false)
 		return
 	}
 	who, err := pairing.keys.verify(r.Context(), in.IDToken, g.Web, g.Android, pairingNonce(cert.Certificate[0], in.Challenge, tok))
@@ -191,16 +223,22 @@ func (s *Server) v1Pair(w http.ResponseWriter, r *http.Request, q url.Values) {
 func (s *Server) admit(g googleFile, who claims, tok, name string) error {
 	sum := hashOf(tok)
 	return updateDevices(s.cfg.deviceFile(), func(f *deviceFile) error {
+		// another address in google.json means another owner: the old account may be the stolen one
+		if !strings.EqualFold(f.OwnerEmail, g.Email) {
+			f.Owner, f.OwnerEmail = "", g.Email
+		}
 		vouched := who.Verified == true || who.Verified == "true" // Google vouches for gmail.com
 		first := f.Owner == "" && vouched && strings.EqualFold(who.Email, g.Email)
 		if !first && who.Sub != f.Owner {
 			return errNotOwner
 		}
-		if slices.ContainsFunc(f.Devices, func(d device) bool { return d.Ended == sum }) {
-			return errEnded
-		}
-		if slices.ContainsFunc(f.Devices, func(d device) bool { return d.SHA256 == sum }) {
-			return nil // two of the same at once
+		for _, d := range f.Devices {
+			switch {
+			case d.Ended == sum, d.SHA256 == sum && !time.Now().Before(d.end()):
+				return errEnded
+			case d.SHA256 == sum:
+				return nil // two of the same at once
+			}
 		}
 		f.Owner = who.Sub
 		f.Devices = append(f.Devices, device{ID: randomB64(6), Name: name, SHA256: sum, Created: time.Now().UTC().Format(time.RFC3339)})

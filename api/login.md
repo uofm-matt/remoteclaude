@@ -92,7 +92,7 @@ try. Google says who it is.
 | Where | What |
 |---|---|
 | `google.json`, written by `rcgo google set` | both client ids, the Gmail address, the home range. No secret |
-| `devices.json`, written by the server and `rcgo token` | the owner's `sub`; per token its hash, name, date, and whether it has ended |
+| `devices.json`, written by the server and `rcgo token` | the owner's `sub` and the address it was set for; per token its hash, name, date, and whether it has ended |
 | the phone | the token, sealed by the Keystore, as today |
 
 **Settings stay where they are.** Fork, worktree, the model and the roots describe one computer
