@@ -101,18 +101,17 @@ jobs:
           "$aapt2" dump resources "$apk" > "$RUNNER_TEMP/resources"
           # a release build gives its files short names, and this table says which is which
           named() { awk -v name="$1" '$1 == "resource" { on = $3 == name } on && sub(/.*\(file\) /, "") { print $1 }' "$RUNNER_TEMP/resources"; }
-          unzip -p "$apk" "$(named raw/rc_ca)" | openssl x509 -inform DER -noout -fingerprint -sha256 > "$RUNNER_TEMP/in-apk"
-          echo "$RC_CA_PEM" | openssl x509 -noout -fingerprint -sha256 > "$RUNNER_TEMP/wanted"
-          cmp "$RUNNER_TEMP/in-apk" "$RUNNER_TEMP/wanted"
+          unzip -p "$apk" "$(named raw/rc_ca)" > "$RUNNER_TEMP/in-apk"
+          echo "$RC_CA_PEM" | openssl x509 -outform DER | cmp - "$RUNNER_TEMP/in-apk"
           # one file, for every version of Android, and it is the one the manifest names
           [ "$(named xml/network_security_config | wc -l)" -eq 1 ]
           id() { awk -v name="$1" '$1 == "resource" && $3 == name { print $2 }' "$RUNNER_TEMP/resources"; }
           "$aapt2" dump xmltree --file AndroidManifest.xml "$apk" > "$RUNNER_TEMP/manifest"
           grep -q "networkSecurityConfig([^)]*)=@$(id xml/network_security_config)\$" "$RUNNER_TEMP/manifest"
-          "$aapt2" dump xmltree --file "$(named xml/network_security_config)" "$apk" | tee "$RUNNER_TEMP/config"
-          grep -q "src=@$(id raw/rc_ca)\$" "$RUNNER_TEMP/config"
-          if [ "$(grep -c 'E: certificates' "$RUNNER_TEMP/config")" != 1 ] || grep -Eq '"(system|user)"' "$RUNNER_TEMP/config"; then
-            echo '::error::the app trusts something besides the private CA'; exit 1; fi
+          # and it says this and nothing else: any other way to trust a CA is one line more
+          "$aapt2" dump xmltree --file "$(named xml/network_security_config)" "$apk" | sed 's/ (line=.*//; s/^ *//' > "$RUNNER_TEMP/config"
+          printf '%s\n' 'E: network-security-config' 'E: base-config' 'A: cleartextTrafficPermitted=false' \
+            'E: trust-anchors' 'E: certificates' "A: src=@$(id raw/rc_ca)" | diff - "$RUNNER_TEMP/config"
           # by way of a file: grep -q closing a pipe early would read as "no key" under pipefail
           unzip -p "$apk" > "$RUNNER_TEMP/whole-apk"
           if grep -aq 'PRIVATE KEY-' "$RUNNER_TEMP/whole-apk"; then
