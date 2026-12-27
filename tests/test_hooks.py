@@ -652,9 +652,11 @@ class HealthcheckTest(unittest.TestCase):
     def test_the_login_is_looked_at_once_a_day_and_only_where_there_is_one(self):
         config, notes = self._login(self._ends(3))
         midnight = self.TEN.replace(hour=0)
+        told = []
         for half_hour in range(48):
             rc_healthcheck.check_login(midnight + timedelta(minutes=30 * half_hour))
-        self.assertEqual(len(notes), 1)
+            told.append(len(notes))
+        self.assertEqual(told, [0] * 20 + [1] * 28)  # at ten, not at midnight
         # a computer that was asleep at ten hears of it when it wakes
         rc_healthcheck.check_login(midnight + timedelta(days=1, hours=21))
         self.assertEqual(len(notes), 2)
