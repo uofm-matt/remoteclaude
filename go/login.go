@@ -46,7 +46,7 @@ func loginCommand(cfg *Config, args []string) int {
 		return 2
 	}
 	l := login{cfg, "https://accounts.google.com/o/oauth2/v2/auth", "https://oauth2.googleapis.com/token", openBrowser, challengeLife}
-	if err := l.run(context.Background()); err != nil {
+	if err := l.run(); err != nil {
 		fmt.Fprintln(os.Stderr, "not signed in:", err)
 		return 1
 	}
@@ -61,7 +61,7 @@ func openBrowser(address string) error {
 	return exec.Command("xdg-open", address).Run()
 }
 
-func (l login) run(ctx context.Context) error {
+func (l login) run() error {
 	g, on := (&Server{cfg: l.cfg}).google()
 	if !on || g.Desktop == "" {
 		return errors.New("not set up: run `rcgo google set` with --desktop")
@@ -72,11 +72,11 @@ func (l login) run(ctx context.Context) error {
 	}
 	tok := "rcd_" + randomB64(32)
 	var start struct{ Challenge string }
-	cert, err := api.pairing(ctx, "GET", tok, nil, &start)
+	cert, err := api.pairing("GET", tok, nil, &start)
 	if err != nil {
 		return err
 	}
-	idToken, err := l.askGoogle(ctx, g, pairingNonce(cert, start.Challenge, tok))
+	idToken, err := l.askGoogle(g, pairingNonce(cert, start.Challenge, tok))
 	if err != nil {
 		return err
 	}
@@ -94,19 +94,19 @@ func (l login) run(ctx context.Context) error {
 	// From here the token may work, for 90 days. It is saved or ended, and Ctrl-C waits for that.
 	signal.Ignore(os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Reset(os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
-	_, err = api.pairing(ctx, "POST", tok, in, nil)
+	_, err = api.pairing("POST", tok, in, nil)
 	if _, lost := errors.AsType[*url.Error](err); lost { // the server takes the same call again
-		_, err = api.pairing(ctx, "POST", tok, in, nil)
+		_, err = api.pairing("POST", tok, in, nil)
 	}
 	if err == nil {
 		err = writeAtomic(l.cfg.loginFile(), ".login-", []byte(tok+"\n"))
 	}
 	if err != nil {
-		return errors.Join(err, api.end(ctx, tok))
+		return errors.Join(err, api.end(tok))
 	}
 	if was := strings.TrimSpace(string(old)); was != "" {
-		if err := api.end(ctx, was); err != nil {
-			fmt.Fprintln(os.Stderr, "the token from before still works, see `rcgo token list`:", err)
+		if err := api.end(was); err != nil {
+			fmt.Fprintln(os.Stderr, "from the sign-in before:", err)
 		}
 	}
 	return nil
@@ -114,7 +114,7 @@ func (l login) run(ctx context.Context) error {
 
 // askGoogle has the person sign in in the browser and returns Google's ID token. The browser brings
 // the answer back to a port that only this computer can reach.
-func (l login) askGoogle(ctx context.Context, g googleFile, nonce string) (string, error) {
+func (l login) askGoogle(g googleFile, nonce string) (string, error) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return "", err
@@ -160,7 +160,7 @@ func (l login) askGoogle(ctx context.Context, g googleFile, nonce string) (strin
 		if q.Get("code") == "" {
 			return "", fmt.Errorf("Google said %q", q.Get("error"))
 		}
-		return l.redeem(ctx, g, q.Get("code"), verifier, back)
+		return l.redeem(g, q.Get("code"), verifier, back)
 	case <-time.After(l.wait):
 		return "", errors.New("nobody signed in within " + l.wait.String())
 	}
@@ -168,10 +168,10 @@ func (l login) askGoogle(ctx context.Context, g googleFile, nonce string) (strin
 
 // redeem trades the code for the ID token. The answer also holds an access token and a refresh
 // token, which are not kept.
-func (l login) redeem(ctx context.Context, g googleFile, code, verifier, back string) (string, error) {
+func (l login) redeem(g googleFile, code, verifier, back string) (string, error) {
 	form := url.Values{"grant_type": {"authorization_code"}, "client_id": {g.Desktop}, "client_secret": {g.DesktopSecret},
 		"code": {code}, "code_verifier": {verifier}, "redirect_uri": {back}}
-	r, err := http.NewRequestWithContext(ctx, "POST", l.exchange, strings.NewReader(form.Encode()))
+	r, err := http.NewRequest("POST", l.exchange, strings.NewReader(form.Encode()))
 	if err != nil {
 		return "", err
 	}
@@ -218,15 +218,15 @@ func newLocalAPI(cfg *Config) (a localAPI, err error) {
 }
 
 // end makes a token stop working. One that the server does not know has ended already.
-func (a localAPI) end(ctx context.Context, tok string) error {
-	if _, err := a.pairing(ctx, "DELETE", tok, nil, nil); !errors.Is(err, errNoToken) {
-		return err
+func (a localAPI) end(tok string) error {
+	if _, err := a.pairing("DELETE", tok, nil, nil); err != nil && !errors.Is(err, errNoToken) {
+		return fmt.Errorf("a token may still work, see `rcgo token list`: %w", err)
 	}
 	return nil
 }
 
 // pairing makes one of the three pairing calls and returns the certificate the server showed.
-func (a localAPI) pairing(ctx context.Context, method, tok string, in, out any) (cert []byte, err error) {
+func (a localAPI) pairing(method, tok string, in, out any) (cert []byte, err error) {
 	var body io.Reader
 	if in != nil {
 		b, err := json.Marshal(in)
@@ -235,7 +235,7 @@ func (a localAPI) pairing(ctx context.Context, method, tok string, in, out any) 
 		}
 		body = bytes.NewReader(b)
 	}
-	r, err := http.NewRequestWithContext(ctx, method, a.address+"/pairing", body)
+	r, err := http.NewRequest(method, a.address+"/pairing", body)
 	if err != nil {
 		return nil, err
 	}

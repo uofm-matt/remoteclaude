@@ -577,7 +577,9 @@ class HealthcheckTest(unittest.TestCase):
         )
         config = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, config)
-        (config / "login-token").write_text(f"{token}\n")
+        (config / "login-token").write_bytes(
+            f"{token}\n".encode(errors="surrogateescape")
+        )
         rc_healthcheck.CONFIG = str(config)
         self.asked, notes = [], []
         ours = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
@@ -628,8 +630,8 @@ class HealthcheckTest(unittest.TestCase):
         self.addCleanup(gone.close)
         self.assertIn("has ended", self._said(gone))
         # a file that holds something else is not sent, and not shown
-        for token in ("", "rcd_x\nsecond", "rcd_\u2019", "other"):
-            with self.subTest(token):
+        for token in ("", "rcd_x\nsecond", "rcd_\u2019", "rcd_x\udcff", "other"):
+            with self.subTest(ascii(token)):
                 said = self._said(self._ends(60), token=token)
                 self.assertIn("has ended", said)
                 self.assertNotIn("rcd_", said)
@@ -648,6 +650,25 @@ class HealthcheckTest(unittest.TestCase):
         ):
             with self.subTest(answer):
                 self.assertIn("no answer on :8788", self._said(answer))
+
+    def test_a_server_that_comes_back_the_same_day_is_asked_again(self):
+        config, notes = self._login(urllib.error.URLError("refused"))
+        rc_healthcheck.check_login(self.TEN)
+        self.assertRegex(notes[-1], "no answer")
+        (config / "login-token").unlink()
+        config2, notes = self._login(self._ends(1))
+        for f in config.iterdir():  # what the first run left behind
+            shutil.copy(f, config2)
+        rc_healthcheck.check_login(self.TEN + timedelta(minutes=30))
+        self.assertRegex(" ".join(notes), "ends tomorrow")
+
+    def test_a_folder_that_cannot_be_written_still_gets_the_reminder(self):
+        config, notes = self._login(self._ends(1))
+        config.chmod(0o500)
+        self.addCleanup(config.chmod, 0o700)
+        with self.assertRaises(PermissionError):  # for the log, after everything else
+            rc_healthcheck.check_login(self.TEN)
+        self.assertRegex(" ".join(notes), "ends tomorrow")
 
     def test_the_login_is_looked_at_once_a_day_and_only_where_there_is_one(self):
         config, notes = self._login(self._ends(3))

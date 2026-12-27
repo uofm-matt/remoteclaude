@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"crypto/tls"
 	"encoding/json"
@@ -136,7 +135,7 @@ func (w *loginWorld) live() (n int) {
 
 func TestLoginSignsThisComputerIn(t *testing.T) {
 	w := newLoginWorld(t)
-	if err := w.run(context.Background()); err != nil {
+	if err := w.run(); err != nil {
 		t.Fatal(err)
 	}
 	first := w.kept()
@@ -155,14 +154,14 @@ func TestLoginSignsThisComputerIn(t *testing.T) {
 	if host, _, _ := net.SplitHostPort(strings.TrimPrefix(w.asked.Get("redirect_uri"), "http://")); host != "127.0.0.1" {
 		t.Error("the answer comes back to", host)
 	}
-	if err := w.run(context.Background()); err != nil {
+	if err := w.run(); err != nil {
 		t.Fatal(err)
 	}
 	if next := w.kept(); next == first || w.st(next) != 200 || w.st(first) != 401 || w.live() != 2 {
 		t.Error("signing in again leaves", w.live()-1, "tokens for this computer, want only the new one")
 	}
 	w.revoke(w.kept())
-	if err := w.run(context.Background()); err != nil || w.st(w.kept()) != 200 {
+	if err := w.run(); err != nil || w.st(w.kept()) != 200 {
 		t.Error("after a revoke:", err)
 	}
 }
@@ -179,7 +178,7 @@ func TestOnlyGooglesAnswerCounts(t *testing.T) {
 			w.back("/", url.Values{"code": {"the-code"}, "state": {state}}, 200),
 			w.back("/", url.Values{"code": {"another"}, "state": {state}}, 200))
 	}
-	if err := w.run(context.Background()); err != nil {
+	if err := w.run(); err != nil {
 		t.Error(err)
 	}
 }
@@ -227,7 +226,7 @@ func TestALoginThatFailsChangesNothing(t *testing.T) {
 			w := newLoginWorld(t)
 			w.write("config/login-token", "before", 0o600)
 			x.change(w)
-			err := w.run(context.Background())
+			err := w.run()
 			if err == nil || !strings.Contains(err.Error(), x.say) {
 				t.Errorf("error %v, want one with %q", err, x.say)
 			}
@@ -245,7 +244,7 @@ func TestALoginThatFailsChangesNothing(t *testing.T) {
 func TestATokenThatCannotBeKeptIsEnded(t *testing.T) {
 	w := newLoginWorld(t)
 	w.admitted = func() { w.write("config/login-token/in-the-way", "", 0o600) }
-	if err := w.run(context.Background()); err == nil {
+	if err := w.run(); err == nil {
 		t.Error("no error")
 	}
 	if w.live() != 1 {
@@ -256,12 +255,12 @@ func TestATokenThatCannotBeKeptIsEnded(t *testing.T) {
 func TestALoginWhoseAnswerIsLost(t *testing.T) {
 	w := newLoginWorld(t)
 	w.lose = 1
-	if err := w.run(context.Background()); err != nil || w.st(w.kept()) != 200 || w.live() != 2 {
+	if err := w.run(); err != nil || w.st(w.kept()) != 200 || w.live() != 2 {
 		t.Error("lost once:", err, w.live())
 	}
 	w = newLoginWorld(t)
 	w.lose = 2
-	if err := w.run(context.Background()); err == nil || w.kept() != "" || w.live() != 1 {
+	if err := w.run(); err == nil || w.kept() != "" || w.live() != 1 {
 		t.Error("lost twice:", err, w.live())
 	}
 }
@@ -276,7 +275,7 @@ func TestCtrlCDoesNotLeaveATokenBehind(t *testing.T) {
 			}
 		}
 	}
-	if err := w.run(context.Background()); err != nil || w.st(w.kept()) != 200 {
+	if err := w.run(); err != nil || w.st(w.kept()) != 200 {
 		t.Error(err)
 	}
 }
@@ -284,7 +283,7 @@ func TestCtrlCDoesNotLeaveATokenBehind(t *testing.T) {
 func TestALoginFileThatCannotBeReadStays(t *testing.T) {
 	w := newLoginWorld(t)
 	w.write("config/login-token", "before", 0o000)
-	if err := w.run(context.Background()); err == nil || w.live() != 1 {
+	if err := w.run(); err == nil || w.live() != 1 {
 		t.Error("error", err, "and", w.live()-1, "new tokens")
 	}
 }
@@ -294,12 +293,12 @@ func TestTwoLoginsLeaveOneToken(t *testing.T) {
 	answer := w.open
 	w.open = func(a string) error { // the second one starts and ends while the first waits for the person
 		w.open = answer
-		if err := w.run(context.Background()); err != nil {
+		if err := w.run(); err != nil {
 			t.Error("the second:", err)
 		}
 		return answer(a)
 	}
-	if err := w.run(context.Background()); err != nil {
+	if err := w.run(); err != nil {
 		t.Error("the first:", err)
 	}
 	if w.st(w.kept()) != 200 || w.live() != 2 {
@@ -314,7 +313,7 @@ func TestABrowserThatStaysOpenHoldsNothingUp(t *testing.T) {
 	answer := w.open
 	w.open = func(a string) error { err := answer(a); <-closed; return err }
 	done := make(chan error, 1)
-	go func() { done <- w.run(context.Background()) }()
+	go func() { done <- w.run() }()
 	select {
 	case err := <-done:
 		if err != nil {

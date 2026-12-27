@@ -135,28 +135,27 @@ def check_login(now: datetime) -> None:
     """Remind that `rcgo login` is running out: sessions on this computer start others with its
     token, and only a person at the computer can sign in again."""
     login = Path(CONFIG, "login-token")
-    looked = Path(CONFIG, "login-looked-at")  # the day of the last look: one a day
+    looked = Path(CONFIG, "login-looked-at")  # the day of the last answer: one a day
     today = now.date().isoformat()
     if now.hour < 10 or not login.exists():
         return
-    if looked.exists() and looked.read_text() == today:
+    if looked.exists() and looked.read_bytes() == today.encode():
         return
-    looked.write_text(today)
     try:
-        left = login_days_left(login.read_text().strip(), now)
+        left = login_days_left(login.read_text(errors="replace").strip(), now)
     except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException) as e:
         notify("RC launcher: HTTPS server", f"no answer on :{TLS_PORT}: {e!r}")
         return
-    if left >= 0 and left not in LOGIN_REMINDERS:
-        return
-    when = {-1: "has ended", 0: "ends today", 1: "ends tomorrow"}.get(
-        left, f"ends in {left} days"
-    )
-    notify(
-        "RC launcher: sign in again",
-        f"The launcher login on this computer {when}. Run `rcgo login` there, or Claude "
-        "sessions cannot start others.",
-    )
+    if left < 0 or left in LOGIN_REMINDERS:
+        when = {-1: "has ended", 0: "ends today", 1: "ends tomorrow"}.get(
+            left, f"ends in {left} days"
+        )
+        notify(
+            "RC launcher: sign in again",
+            f"The launcher login on this computer {when}. Run `rcgo login` there, or "
+            "Claude sessions cannot start others.",
+        )
+    looked.write_text(today)
 
 
 def main() -> None:

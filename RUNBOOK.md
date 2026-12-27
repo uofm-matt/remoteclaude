@@ -138,8 +138,9 @@ after it was made, and the list says when.
   `launchctl kickstart -k gui/$(id -u)/com.matt.rc-https`.
 - It listens on every address. `RC_TLS_BIND=<address> ./install.sh --https` limits it to one, and a
   re-run keeps that.
-- launchd or systemd restarts it if it dies. The watchdog asks it once a day, and only if this
-  computer is signed in, so a hang shows up mostly as the app's "can't reach" screen. Logs:
+- launchd or systemd restarts it if it dies. If this computer is signed in (`rcgo login`), the
+  watchdog asks it once a day after ten, and says so every half hour while there is no answer. At
+  other times a hang shows up only as the app's "can't reach" screen. Logs:
   `~/Library/Logs/rc-launcher/rc-https.log` and `.err`.
 - On Linux it is the `rc-https.service` user unit: `systemctl --user restart rc-https.service`
   restarts it, `journalctl --user -u rc-https` has its log, and live sessions stay through a

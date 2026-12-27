@@ -45,6 +45,9 @@ func googleCommand(cfg *Config, args []string) int {
 	if len(g.NotHome) == 0 {
 		fmt.Println("No --not-home: if the router stands in for remote devices, they count as home.")
 	}
+	if g.Desktop == "" {
+		fmt.Println("No --desktop: `rcgo login` cannot sign this computer in.")
+	}
 	return 0
 }
 
