@@ -16,7 +16,8 @@ const googleUsage = `usage: rcgo google set --web ID --android ID --email you@gm
   --home            where a phone may sign in, as in 192.168.0.0/24; more with commas
   --not-home        addresses in there that are not home, the router first; more with commas
   --desktop         for ` + "`rcgo login`" + ` on this computer: what Google lets you download for a client of
-                    the type Desktop app, as client_secret_….json`
+                    the type Desktop app, as client_secret_….json. Without it the client from before
+                    stays, if --web is still the same`
 
 // googleCommand runs `rcgo google set ...` and returns the exit code. The server reads the file
 // at each request, so nothing has to be restarted.
@@ -25,7 +26,8 @@ func googleCommand(cfg *Config, args []string) int {
 		fmt.Fprintln(os.Stderr, googleUsage)
 		return 2
 	}
-	g, err := parseGoogle(args[1:])
+	was, _ := (&Server{cfg: cfg}).google()
+	g, err := parseGoogle(args[1:], was)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%v\n%s\n", err, googleUsage)
 		return 2
@@ -46,7 +48,7 @@ func googleCommand(cfg *Config, args []string) int {
 	return 0
 }
 
-func parseGoogle(args []string) (g googleFile, err error) {
+func parseGoogle(args []string, was googleFile) (g googleFile, err error) {
 	var home, notHome, desktop string
 	fs := flag.NewFlagSet("google set", flag.ContinueOnError)
 	fs.SetOutput(new(strings.Builder)) // the caller prints the error with the usage
@@ -96,6 +98,8 @@ func parseGoogle(args []string) (g googleFile, err error) {
 			return g, errors.New("--desktop is not Google's file for a Desktop app client")
 		}
 		g.Desktop, g.DesktopSecret = f.Installed.ID, f.Installed.Secret
+	} else if was.Web == g.Web { // Google shows the secret once, so a new home range must not lose it
+		g.Desktop, g.DesktopSecret = was.Desktop, was.DesktopSecret
 	}
 	return g, g.check()
 }

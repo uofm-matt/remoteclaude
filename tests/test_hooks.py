@@ -549,7 +549,8 @@ class HealthcheckTest(unittest.TestCase):
         )
         rc_healthcheck.check_disk = lambda: None
         rc_healthcheck.check_launcher = lambda: "testbuild"
-        rc_healthcheck.check_login = lambda now: None
+        looked = []
+        rc_healthcheck.check_login = looked.append
         notes = []
         rc_healthcheck.notify = lambda title, msg: notes.append((title, msg))
         self._claude('{"loggedIn": false}')  # logged out -> alert
@@ -561,8 +562,11 @@ class HealthcheckTest(unittest.TestCase):
         with redirect_stdout(io.StringIO()):
             rc_healthcheck.main()
         self.assertEqual(len(notes), 1)  # no new notification on the healthy run
+        self.assertEqual([now.tzinfo for now in looked], [rc_claude.MT] * 2)
 
-    def _login(self, answer):
+    TEN = datetime(2027, 2, 1, 10, 10, tzinfo=rc_claude.MT)
+
+    def _login(self, answer, token="rcd_x"):
         """A computer that is signed in, where the HTTPS server gives this answer."""
         keep(
             self,
@@ -573,13 +577,19 @@ class HealthcheckTest(unittest.TestCase):
         )
         config = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, config)
-        (config / "login-token").write_text("rcd_x\n")
+        (config / "login-token").write_text(f"{token}\n")
         rc_healthcheck.CONFIG = str(config)
-        self.trusted, self.asked, notes = [], [], []
+        self.asked, notes = [], []
+        ours = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
 
         def trust(cafile):
-            self.trusted.append(cafile)
-            return ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            self.assertEqual(cafile, str(config / "tls" / "ca.pem"))
+            return ours
+
+        def opener(proxy, https):
+            self.assertEqual(proxy.proxies, {})
+            self.assertIs(https._context, ours)
+            return SimpleNamespace(open=ask)
 
         def ask(req, timeout):
             self.asked.append((req.full_url, req.get_header("Authorization")))
@@ -588,39 +598,42 @@ class HealthcheckTest(unittest.TestCase):
             return io.BytesIO(answer)
 
         rc_healthcheck.ssl.create_default_context = trust
-        rc_healthcheck.urllib.request.build_opener = lambda *a: SimpleNamespace(
-            open=ask
-        )
+        rc_healthcheck.urllib.request.build_opener = opener
         rc_healthcheck.notify = lambda title, msg: notes.append(msg)
         return config, notes
 
-    TEN = datetime(2027, 2, 1, 10, 10, tzinfo=rc_claude.MT)
+    def _said(self, answer, now=TEN, **kw):
+        _, notes = self._login(answer, **kw)
+        rc_healthcheck.check_login(now)
+        return " ".join(notes)
 
-    def _ends(self, **left):
-        ends = (self.TEN + timedelta(**left)).astimezone(UTC)
+    def _ends(self, day, hour=0):
+        ends = (self.TEN + timedelta(days=day)).replace(hour=hour).astimezone(UTC)
         return json.dumps({"token_expires_at": f"{ends:%Y-%m-%dT%H:%M:%SZ}"}).encode()
 
     def test_the_login_of_this_computer_is_mentioned_before_it_ends(self):
+        days = [n for n in range(1, 91) if self._said(self._ends(n))]
+        self.assertEqual(days, [1, 2, 3, 7, 14, 30])
+        self.assertIn("ends in 30 days", self._said(self._ends(30)))
+        self.assertIn("ends today", self._said(self._ends(0, hour=23)))
+        # the hour of the day does not make tomorrow into today
+        for hour in (0, 8, 23):
+            self.assertIn("ends tomorrow", self._said(self._ends(1, hour)))
+        self.assertEqual(
+            self.asked, [("https://127.0.0.1:8788/api/v1/status", "Bearer rcd_x")]
+        )
+
+    def test_a_login_that_has_ended_is_mentioned(self):
         gone = urllib.error.HTTPError("u", 401, "", Message(), None)
         self.addCleanup(gone.close)
-        for answer, said in (
-            (self._ends(days=60), None),
-            (self._ends(days=29, hours=1), None),
-            (self._ends(days=30, hours=1), "ends in 30 days"),
-            (self._ends(days=1, hours=1), "ends tomorrow"),
-            (self._ends(hours=1), "ends today"),
-            (gone, "has ended"),
-        ):
-            with self.subTest(said):
-                config, notes = self._login(answer)
-                rc_healthcheck.check_login(self.TEN)
-                self.assertEqual(len(notes), 1 if said else 0)
-                self.assertIn(said or "", "".join(notes))
-                self.assertEqual(
-                    self.asked,
-                    [("https://127.0.0.1:8788/api/v1/status", "Bearer rcd_x")],
-                )
-                self.assertEqual(self.trusted, [str(config / "tls" / "ca.pem")])
+        self.assertIn("has ended", self._said(gone))
+        # a file that holds something else is not sent, and not shown
+        for token in ("", "rcd_x\nsecond", "rcd_\u2019", "other"):
+            with self.subTest(token):
+                said = self._said(self._ends(60), token=token)
+                self.assertIn("has ended", said)
+                self.assertNotIn("rcd_", said)
+                self.assertEqual(self.asked, [])
 
     def test_an_https_server_that_does_not_answer_is_mentioned(self):
         broken = urllib.error.HTTPError("u", 500, "", Message(), None)
@@ -634,19 +647,20 @@ class HealthcheckTest(unittest.TestCase):
             b'{"token_expires_at": 5}',
         ):
             with self.subTest(answer):
-                _, notes = self._login(answer)
-                rc_healthcheck.check_login(self.TEN)
-                self.assertRegex("".join(notes), "no answer on :8788")
+                self.assertIn("no answer on :8788", self._said(answer))
 
     def test_the_login_is_looked_at_once_a_day_and_only_where_there_is_one(self):
-        config, notes = self._login(self._ends(hours=1))
-        day = [self.TEN.replace(hour=0) + timedelta(minutes=30 * n) for n in range(48)]
-        for now in day:
-            rc_healthcheck.check_login(now)
+        config, notes = self._login(self._ends(3))
+        midnight = self.TEN.replace(hour=0)
+        for half_hour in range(48):
+            rc_healthcheck.check_login(midnight + timedelta(minutes=30 * half_hour))
         self.assertEqual(len(notes), 1)
+        # a computer that was asleep at ten hears of it when it wakes
+        rc_healthcheck.check_login(midnight + timedelta(days=1, hours=21))
+        self.assertEqual(len(notes), 2)
         (config / "login-token").unlink()
-        rc_healthcheck.check_login(self.TEN)
-        self.assertEqual((len(notes), len(self.asked)), (1, 1))
+        rc_healthcheck.check_login(midnight + timedelta(days=2, hours=12))
+        self.assertEqual((len(notes), len(self.asked)), (2, 2))
 
     def test_check_disk_alerts_below_floor_only(self):
         keep(self, (rc_healthcheck, "notify"), (rc_healthcheck.os, "statvfs"))

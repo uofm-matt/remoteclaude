@@ -17,9 +17,11 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -64,6 +66,10 @@ func (l login) run(ctx context.Context) error {
 	if !on || g.Desktop == "" {
 		return errors.New("not set up: run `rcgo google set` with --desktop")
 	}
+	old, err := os.ReadFile(l.cfg.loginFile())
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err // replacing it would leave a token that nobody can end by signing in again
+	}
 	api, err := newLocalAPI(l.cfg)
 	if err != nil {
 		return err
@@ -80,17 +86,21 @@ func (l login) run(ctx context.Context) error {
 	}
 	name, _ := os.Hostname()
 	in := map[string]string{"challenge": start.Challenge, "id_token": idToken, "name": "rcgo login on " + name}
-	if _, err := api.pairing(ctx, "POST", tok, in, nil); err != nil {
-		return err
+	// From here the token may work, for 90 days. It is saved or ended, and Ctrl-C waits for that.
+	signal.Ignore(os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Reset(os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	_, err = api.pairing(ctx, "POST", tok, in, nil)
+	if _, lost := errors.AsType[*url.Error](err); lost { // the server takes the same call again
+		_, err = api.pairing(ctx, "POST", tok, in, nil)
 	}
-	old, _ := os.ReadFile(l.cfg.loginFile())
-	if err := writeAtomic(l.cfg.loginFile(), ".login-", []byte(tok+"\n")); err != nil {
-		_, endErr := api.pairing(ctx, "DELETE", tok, nil, nil) // or it would work for 90 days with nobody holding it
-		return errors.Join(err, endErr)
+	if err == nil {
+		err = writeAtomic(l.cfg.loginFile(), ".login-", []byte(tok+"\n"))
+	}
+	if err != nil {
+		return errors.Join(err, api.end(ctx, tok))
 	}
 	if was := strings.TrimSpace(string(old)); was != "" {
-		// an answer that it has ended already is as good
-		if _, err := api.pairing(ctx, "DELETE", was, nil, nil); err != nil && !errors.Is(err, errNoToken) {
+		if err := api.end(ctx, was); err != nil {
 			fmt.Fprintln(os.Stderr, "the token from before still works, see `rcgo token list`:", err)
 		}
 	}
@@ -135,9 +145,11 @@ func (l login) askGoogle(ctx context.Context, g googleFile, nonce string) (strin
 		"code_challenge": {base64.RawURLEncoding.EncodeToString(sum[:])}, "code_challenge_method": {"S256"},
 	}.Encode()
 	fmt.Println("Sign in with Google in the browser. If it does not open, go to:\n" + address)
-	if err := l.open(address); err != nil {
-		fmt.Fprintln(os.Stderr, "the browser did not open:", err)
-	}
+	go func() { // some openers stay until the browser is closed
+		if err := l.open(address); err != nil {
+			fmt.Fprintln(os.Stderr, "the browser did not open:", err)
+		}
+	}()
 	select {
 	case q := <-answer:
 		if q.Get("code") == "" {
@@ -198,6 +210,14 @@ func newLocalAPI(cfg *Config) (a localAPI, err error) {
 		// a Transport of its own has no proxy
 		&http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: trusted, MinVersion: tls.VersionTLS13}}},
 	}, nil
+}
+
+// end makes a token stop working. One that the server does not know has ended already.
+func (a localAPI) end(ctx context.Context, tok string) error {
+	if _, err := a.pairing(ctx, "DELETE", tok, nil, nil); !errors.Is(err, errNoToken) {
+		return err
+	}
+	return nil
 }
 
 // pairing makes one of the three pairing calls and returns the certificate the server showed.

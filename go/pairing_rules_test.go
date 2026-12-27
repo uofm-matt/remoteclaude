@@ -97,7 +97,7 @@ func TestGoogleSetTakesItsOwnExample(t *testing.T) {
 		t.Fatal("no example in the usage")
 	}
 	if _, err := parseGoogle([]string{"--web", "1-w.apps.googleusercontent.com", "--android", "1-a.apps.googleusercontent.com",
-		"--email", "you@gmail.com", "--home", home[1]}); err != nil {
+		"--email", "you@gmail.com", "--home", home[1]}, googleFile{}); err != nil {
 		t.Error(err)
 	}
 }

@@ -40,7 +40,7 @@ This is the whole Mac-side footprint. Take the network items to ops-notes.
 | Piece | What | State |
 |---|---|---|
 | `rc_launcher.py` + `com.matt.rc-launcher` LaunchAgent | always-on web server, one cheap process, binds `127.0.0.1:8787`, token-guarded | installed by `install.sh` |
-| `rc_healthcheck.py` + `com.matt.rc-healthcheck` LaunchAgent | health watchdog, every 30 min: `claude auth status` (login), free space (< 5 GiB alert), and a `/version` GET (launcher wedged/down); notifies on any | installed by `install.sh` |
+| `rc_healthcheck.py` + `com.matt.rc-healthcheck` LaunchAgent | health watchdog, every 30 min: `claude auth status` (login), free space (< 5 GiB alert), and a `/version` GET (launcher wedged/down), and once a day when the login of `rcgo login` ends; notifies on any | installed by `install.sh` |
 | `rcgo` (built from `go/`) + `com.matt.rc-https` LaunchAgent | the Go server, for the Android app over HTTPS on `8788`; same projects, sessions and share as the launcher. It opens plain `8789` too, on the Mac only | `./install.sh --https` |
 | `tmux` | holds each launched RC session | `brew install tmux` (was missing) |
 | `claude` binary | `~/.local/bin/claude` v2.1.258, logged in once via `/login` so the OAuth token is cached | present; confirm login |
@@ -185,15 +185,20 @@ again. Somebody has to be at the computer for it.
 It needs a third client in the same Google project, of the type Desktop app. Download its JSON file
 when you make it, because Google shows the secret only then. Add `--desktop <that file>` to the
 `rcgo google set` line above, with everything else that is on it, and delete the file afterwards.
+Later runs of that line keep it. The command asks `127.0.0.1`, so it cannot work with `RC_TLS_BIND`
+set to another address. A server from before 2026-12-26 does not know the entry and turns signing in
+off when it finds it, for phones too.
 
 A call then looks like this. `api/v1.yaml` has the others.
 
 ```sh
-TOKEN="$(cat ~/.config/rc-launcher/login-token)"; CA=~/.config/rc-launcher/tls/ca.pem; API=https://127.0.0.1:8788/api/v1
-curl -sS --cacert "$CA" -H "Authorization: Bearer $TOKEN" "$API/status"
-curl -sS --cacert "$CA" -H "Authorization: Bearer $TOKEN" --json '{"project":"myproject"}' "$API/launch"
-curl -sS --cacert "$CA" -H "Authorization: Bearer $TOKEN" --json '{"project":"myproject","kind":"launcher"}' "$API/stop"
+rcapi() { curl -sS --cacert ~/.config/rc-launcher/tls/ca.pem -H @<(printf 'Authorization: Bearer %s\n' "$(cat ~/.config/rc-launcher/login-token)") "https://127.0.0.1:8788/api/v1$1" "${@:2}"; }
+rcapi /status
+rcapi /launch --json '{"project":"myproject"}'
+rcapi /stop --json '{"project":"myproject","kind":"launcher"}'
 ```
+
+That is for zsh and bash. The `<(...)` keeps the token out of the list of running programs.
 
 A launch of a project that is live already starts nothing and says `"changed":false`. A `model` goes
 beside `project`, as one of the ids in the status. Python needs `ssl.create_default_context(cafile=…)`
@@ -205,7 +210,8 @@ A token starts sessions, and a session can do what you can, so whoever has the p
 another way in.
 
 1. `~/.local/bin/rcgo token list`, then `~/.local/bin/rcgo token revoke <id>`. Revoke any other
-   token you do not know as well.
+   token you do not know as well, and the one called `rcgo login on …`: a session can read it, and
+   it works from anywhere. `rcgo login` makes a new one.
 2. Sign the phone out in your Google account.
 3. Close every session.
 4. Look for what you did not put there: `~/.ssh/authorized_keys`, `~/Library/LaunchAgents`,

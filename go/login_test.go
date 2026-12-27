@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"net"
@@ -14,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -26,13 +29,16 @@ const deskSecret = "a-secret-from-google"
 type loginWorld struct {
 	*v1World
 	login
-	claims map[string]any // changes to what Google signs
-	asked  url.Values     // what the browser was opened with
+	google   google
+	claims   map[string]any // changes to what Google signs
+	asked    url.Values     // what the browser was opened with
+	lose     int            // so many sign-ins are taken by the server and never answered
+	admitted func()         // runs when the server has taken one
 }
 
 func newLoginWorld(t *testing.T) *loginWorld {
-	w := &loginWorld{v1World: newV1World(t)}
-	g, cfg := fakeGoogle(t), w.s.cfg
+	w := &loginWorld{v1World: newV1World(t), google: fakeGoogle(t), admitted: func() {}}
+	g, cfg := w.google, w.s.cfg
 	cfg.TLSDir = filepath.Join(w.root, "config", "tls")
 	if _, _, err := makeCerts(cfg.TLSDir, []string{"10.0.0.5", "box.local"}, time.Now()); err != nil {
 		t.Fatal(err)
@@ -42,7 +48,19 @@ func newLoginWorld(t *testing.T) *loginWorld {
 		t.Fatal(err)
 	}
 	cfg.TLSPort = ln.Addr().(*net.TCPAddr).Port
-	srv := &http.Server{Handler: w.s, TLSConfig: cfg.tlsConfig()}
+	srv := &http.Server{TLSConfig: cfg.tlsConfig(), Handler: http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" {
+			w.s.ServeHTTP(rw, r)
+			return
+		}
+		if w.lose > 0 {
+			w.lose--
+			w.s.ServeHTTP(httptest.NewRecorder(), r)
+			panic(http.ErrAbortHandler)
+		}
+		w.s.ServeHTTP(rw, r)
+		w.admitted()
+	})}
 	go func() { _ = srv.ServeTLS(ln, "", "") }()
 	exchange := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		sum := sha256.Sum256([]byte(r.PostFormValue("code_verifier")))
@@ -184,6 +202,11 @@ func TestALoginThatFailsChangesNothing(t *testing.T) {
 				return w.back("/", url.Values{"code": {"old"}, "state": {w.asked.Get("state")}}, 200)
 			}
 		}, "invalid_grant"},
+		"Google sends us elsewhere": {func(w *loginWorld) {
+			elsewhere := httptest.NewServer(http.RedirectHandler(w.exchange, http.StatusTemporaryRedirect))
+			w.t.Cleanup(elsewhere.Close)
+			w.exchange = elsewhere.URL
+		}, "307"},
 		"another person":            {func(w *loginWorld) { w.claims = map[string]any{"sub": "2", "email": "someone@gmail.com"} }, "403"},
 		"the phone app's audience":  {func(w *loginWorld) { w.claims = map[string]any{"aud": "web"} }, "403"},
 		"the phone app's presenter": {func(w *loginWorld) { w.claims = map[string]any{"azp": "app"} }, "403"},
@@ -221,12 +244,96 @@ func TestALoginThatFailsChangesNothing(t *testing.T) {
 // Otherwise it would work for 90 days with nobody holding it.
 func TestATokenThatCannotBeKeptIsEnded(t *testing.T) {
 	w := newLoginWorld(t)
-	w.write("config/login-token/in-the-way", "", 0o600)
+	w.admitted = func() { w.write("config/login-token/in-the-way", "", 0o600) }
 	if err := w.run(context.Background()); err == nil {
 		t.Error("no error")
 	}
 	if w.live() != 1 {
 		t.Error("the new token still works")
+	}
+}
+
+func TestALoginWhoseAnswerIsLost(t *testing.T) {
+	w := newLoginWorld(t)
+	w.lose = 1
+	if err := w.run(context.Background()); err != nil || w.st(w.kept()) != 200 || w.live() != 2 {
+		t.Error("lost once:", err, w.live())
+	}
+	w = newLoginWorld(t)
+	w.lose = 2
+	if err := w.run(context.Background()); err == nil || w.kept() != "" || w.live() != 1 {
+		t.Error("lost twice:", err, w.live())
+	}
+}
+
+// Without the guard this ends the test run itself.
+func TestCtrlCDoesNotLeaveATokenBehind(t *testing.T) {
+	w := newLoginWorld(t)
+	w.admitted = func() {
+		for _, s := range []syscall.Signal{syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP} {
+			if err := syscall.Kill(os.Getpid(), s); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	if err := w.run(context.Background()); err != nil || w.st(w.kept()) != 200 {
+		t.Error(err)
+	}
+}
+
+func TestALoginFileThatCannotBeReadStays(t *testing.T) {
+	w := newLoginWorld(t)
+	w.write("config/login-token/in-the-way", "", 0o600)
+	w.open = func(string) error { t.Error("the browser opened for nothing"); return nil }
+	if err := w.run(context.Background()); err == nil {
+		t.Error("no error")
+	}
+}
+
+func TestABrowserThatStaysOpenHoldsNothingUp(t *testing.T) {
+	w := newLoginWorld(t)
+	closed := make(chan struct{})
+	defer close(closed)
+	answer := w.open
+	w.open = func(a string) error { err := answer(a); <-closed; return err }
+	done := make(chan error, 1)
+	go func() { done <- w.run(context.Background()) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Error(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("still waiting for the browser")
+	}
+}
+
+// The same rule as below, at the server itself.
+func TestWhoMaySignInFromWhere(t *testing.T) {
+	w := newLoginWorld(t)
+	cert, err := w.cfg.loadServerCert()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const home, here, away = "10.9.9.7:5", "127.0.0.1:5", "203.0.113.5:5"
+	for _, x := range []struct {
+		from, aud, azp string
+		want           int
+	}{
+		{home, "web", "app", 204}, {home, "desk", "desk", 403}, {home, "web", "desk", 403}, {home, "desk", "app", 403},
+		{here, "desk", "desk", 204}, {here, "web", "app", 403}, {here, "web", "desk", 403}, {here, "desk", "app", 403},
+		{away, "desk", "desk", 403}, {away, "web", "app", 403},
+	} {
+		tok, ch := "rcd_"+randomB64(32), newChallenge(time.Now())
+		b, _ := json.Marshal(map[string]string{"challenge": ch, "name": "n", "id_token": w.google.sign(
+			map[string]any{"aud": x.aud, "azp": x.azp, "nonce": pairingNonce(cert.Certificate[0], ch, tok)})})
+		r := httptest.NewRequest("POST", v1Prefix+"/pairing", bytes.NewReader(b))
+		r.TLS, r.RemoteAddr = &tls.ConnectionState{}, x.from
+		r.Header.Set("Authorization", "Bearer "+tok)
+		rec := httptest.NewRecorder()
+		if w.s.ServeHTTP(rec, r); rec.Code != x.want {
+			t.Errorf("%v: %d %s", x, rec.Code, rec.Body)
+		}
 	}
 }
 
@@ -275,7 +382,20 @@ func TestGoogleSetTakesTheDesktopFile(t *testing.T) {
 	if run(`{"installed":{"client_id":"`+id+`","client_secret":"x","redirect_uris":["http://localhost"]}}`) != 0 {
 		t.Fatal("refused a good one")
 	}
-	if g, on := w.s.google(); !on || g.Desktop != id || g.DesktopSecret != "x" {
-		t.Error("not read back:", on, g.Desktop)
+	kept := func() bool { g, on := w.s.google(); return on && g.Desktop == id && g.DesktopSecret == "x" }
+	if !kept() {
+		t.Error("not read back")
+	}
+	again := func(web, android string) int {
+		return googleCommand(w.s.cfg, []string{"set", "--web", web, "--android", android, "--email", "owner@gmail.com", "--home", "10.1.3.0/24"})
+	}
+	if again("1-w.apps.googleusercontent.com", "1-a.apps.googleusercontent.com") != 0 || !kept() {
+		t.Error("a new home range lost the desktop client")
+	}
+	if again("1-w.apps.googleusercontent.com", id) != 2 || !kept() {
+		t.Error("took the desktop client for the Android one")
+	}
+	if again("2-w.apps.googleusercontent.com", "2-a.apps.googleusercontent.com") != 0 || kept() {
+		t.Error("kept the client of another project")
 	}
 }

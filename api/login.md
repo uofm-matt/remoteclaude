@@ -89,7 +89,8 @@ place of the app:
 - **It counts from the computer itself only.** Google names the Android client for our app alone, but
   any program anywhere can ask with a desktop client. So the home network is no help here, and
   loopback is the rule.
-- The token is ended if it cannot be saved, and the one from before is ended once it is replaced.
+- The token is ended if it cannot be saved or if the server's answer is lost twice, and Ctrl-C waits
+  for that. The one from before is ended once it is replaced.
 
 It adds no protection against what runs on the computer as its owner. That can run `rcgo token new`
 or write `devices.json`. What it gives is one kind of token everywhere, which ends and can be revoked.
@@ -115,7 +116,7 @@ try. Google says who it is.
 
 | Where | What |
 |---|---|
-| `google.json`, written by `rcgo google set` | the client ids, the Gmail address, the home range, and the desktop client's secret, which protects nothing (below) |
+| `google.json`, written by `rcgo google set` | the client ids, the Gmail address, the home range, and the desktop client's secret, which protects nothing ("The computer itself") |
 | `devices.json`, written by the server and `rcgo token` | the owner's `sub` and the address it was set for; per token its hash, name, date, and whether it has ended |
 | the phone | the token, sealed by the Keystore, as today |
 | `login-token`, written by `rcgo login` | the computer's own token, in a file only its owner can read |

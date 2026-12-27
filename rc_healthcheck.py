@@ -18,12 +18,14 @@ import http.client
 import json
 import os
 import platform
+import re
 import shutil
 import ssl
 import subprocess
 import urllib.error
 import urllib.request
 from datetime import datetime
+from pathlib import Path
 
 from rc_claude import MT, auth_status
 
@@ -106,14 +108,11 @@ def check_launcher() -> str:
     return ""
 
 
-def login_days_left(now: datetime) -> int | None:
-    """Whole days until the token of `rcgo login` ends, -1 when it has, None when nobody has
-    signed in on this computer. An error means the HTTPS server gave no usable answer."""
-    try:
-        with open(os.path.join(CONFIG, "login-token")) as f:
-            token = f.read().strip()
-    except FileNotFoundError:
-        return None
+def login_days_left(token: str, now: datetime) -> int:
+    """Calendar days until this token ends, -1 when it has. An error means the HTTPS server
+    gave no usable answer."""
+    if not re.fullmatch(r"rcd_[A-Za-z0-9_-]+", token):
+        return -1  # sent as it is, the error would show what the file holds
     trusted = ssl.create_default_context(cafile=os.path.join(CONFIG, "tls", "ca.pem"))
     ask = urllib.request.Request(
         f"https://127.0.0.1:{TLS_PORT}/api/v1/status",
@@ -129,20 +128,26 @@ def login_days_left(now: datetime) -> int | None:
         if e.code == 401:
             return -1
         raise
-    return (datetime.fromisoformat(ends) - now).days
+    return (datetime.fromisoformat(ends).astimezone(MT).date() - now.date()).days
 
 
 def check_login(now: datetime) -> None:
     """Remind that `rcgo login` is running out: sessions on this computer start others with its
     token, and only a person at the computer can sign in again."""
-    if not (now.hour == 10 and now.minute < 30):  # this runs every 30 minutes
+    login = Path(CONFIG, "login-token")
+    looked = Path(CONFIG, "login-looked-at")  # the day of the last look: one a day
+    today = now.date().isoformat()
+    if now.hour < 10 or not login.exists():
         return
+    if looked.exists() and looked.read_text() == today:
+        return
+    looked.write_text(today)
     try:
-        left = login_days_left(now)
+        left = login_days_left(login.read_text().strip(), now)
     except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException) as e:
         notify("RC launcher: HTTPS server", f"no answer on :{TLS_PORT}: {e!r}")
         return
-    if left is None or left >= 0 and left not in LOGIN_REMINDERS:
+    if left >= 0 and left not in LOGIN_REMINDERS:
         return
     when = {-1: "has ended", 0: "ends today", 1: "ends tomorrow"}.get(
         left, f"ends in {left} days"
