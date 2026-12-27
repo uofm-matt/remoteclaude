@@ -205,7 +205,7 @@ internal suspend fun SnackbarHostState.show(message: String) {
 }
 
 internal fun ServerProblem.explained(): String =
-    if (status == 401) "The server does not know this phone's token any more. Sign in again, or pair again in settings." else message.orEmpty()
+    if (status == 401) "The server does not know this phone's token any more. Sign in again on the first screen, or pair again in its settings." else message.orEmpty()
 
 @Composable
 internal fun Banner(text: String) = Text(

@@ -100,10 +100,15 @@ jobs:
           aapt2="$ANDROID_HOME/build-tools/37.0.0/aapt2"
           "$aapt2" dump resources "$apk" > "$RUNNER_TEMP/resources"
           # a release build gives its files short names, and this table says which is which
-          named() { grep -A1 -E "resource 0x[0-9a-f]+ $1\$" "$RUNNER_TEMP/resources" | sed -nE 's/.*\(file\) ([^ ]+).*/\1/p'; }
+          named() { awk -v name="$1" '$1 == "resource" { on = $3 == name } on && sub(/.*\(file\) /, "") { print $1 }' "$RUNNER_TEMP/resources"; }
           unzip -p "$apk" "$(named raw/rc_ca)" | openssl x509 -inform DER -noout -fingerprint -sha256 > "$RUNNER_TEMP/in-apk"
           echo "$RC_CA_PEM" | openssl x509 -noout -fingerprint -sha256 > "$RUNNER_TEMP/wanted"
           cmp "$RUNNER_TEMP/in-apk" "$RUNNER_TEMP/wanted"
+          # one file, for every version of Android, and it is the one the manifest names
+          [ "$(named xml/network_security_config | wc -l)" -eq 1 ]
+          config="$(awk '$3 == "xml/network_security_config" { print $2 }' "$RUNNER_TEMP/resources")"
+          "$aapt2" dump xmltree --file AndroidManifest.xml "$apk" > "$RUNNER_TEMP/manifest"
+          grep -q "networkSecurityConfig([^)]*)=@$config\$" "$RUNNER_TEMP/manifest"
           "$aapt2" dump xmltree --file "$(named xml/network_security_config)" "$apk" | tee "$RUNNER_TEMP/config"
           grep -q trust-anchors "$RUNNER_TEMP/config"
           if [ "$(grep -c 'E: certificates' "$RUNNER_TEMP/config")" != 1 ] || grep -Eq '"(system|user)"' "$RUNNER_TEMP/config"; then
