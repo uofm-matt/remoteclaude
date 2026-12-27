@@ -12,6 +12,7 @@ from typing import Self
 WEB = "web.apps.googleusercontent.com"
 ANDROID = "android.apps.googleusercontent.com"
 OWNER = "owner@gmail.com"
+HERE = "127.0.0.0/24"
 
 
 def b64(data: bytes) -> str:
@@ -24,14 +25,22 @@ def openssl(*args: str, stdin: bytes = b"") -> bytes:
     ).stdout
 
 
+def settings(home: str = HERE) -> str:
+    """google.json for this stand-in, as `rcgo google set` writes it."""
+    who = {"web_client": WEB, "android_client": ANDROID, "email": OWNER}
+    return json.dumps(who | {"home": [home], "not_home": []})
+
+
 class FakeGoogle:
-    """Use as a context manager. While `up` is false it answers 503."""
+    """Use as a context manager. While `up` is false it answers 503. `/sign?NONCE` is the sheet a
+    phone would show, with the owner tapping it."""
 
     def __init__(self, folder: Path) -> None:
         self.up = True
         self._key = folder / "google.key"
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
-        self.url = f"http://127.0.0.1:{self._server.server_port}/certs"
+        self.base = f"http://127.0.0.1:{self._server.server_port}"
+        self.url = f"{self.base}/certs"
 
     def __enter__(self) -> Self:
         threading.Thread(target=self._server.serve_forever, daemon=True).start()
@@ -78,7 +87,10 @@ class FakeGoogle:
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self) -> None:
-                body = google._keys() if google.up else b""
+                path, _, nonce = self.path.partition("?")
+                sign = path == "/sign"
+                body = google.sign(nonce).encode() if sign else google._keys()
+                body = body if google.up else b""
                 self.send_response(200 if google.up else 503)
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()

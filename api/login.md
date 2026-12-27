@@ -1,7 +1,6 @@
 # Signing in with Google instead of pasting a token
 
-Proposed 2026-12-26. Step 0 is done and Google answers as this design needs. Step 1, the server, is
-built. The app's part is not, so a phone still pairs by pasting a token.
+Proposed and built 2026-12-26: one real sign-in to see what Google answers, the server, the app.
 
 ## The idea
 
@@ -136,8 +135,7 @@ Two earlier versions were broken by reviewers, and the attacks are now tests:
 
 - **Stolen unlocked phone.** Not fixed. It is a shell until the token is revoked.
 - **A token copied off the phone.** It works until revoked, or for 90 days at most, because signing
-  in again makes a new one. The APK is a debug build today, so someone holding the unlocked phone
-  can get at the app's data over USB. Step 2 ends that.
+  in again makes a new one. The APK is a release build, so a cable does not open the app's data.
 - **Another app on the phone.** Google should name our Android client in `azp` only for our package
   name and signing certificate. In step 0 it named ours. That it refuses another app was not tried.
   It makes the signing key in GitHub Actions part of the login.
@@ -153,7 +151,7 @@ Two earlier versions were broken by reviewers, and the attacks are now tests:
 1. **Server.** Built 2026-12-26. End dates; the file lock; the three calls; `Status.token_expires_at`; `rcgo google
    set`. The contract suite signs with a test key, which the server takes only on a loopback
    address.
-2. **App.** The button, with pasting below it; "Sign in again", which keeps queued transfers; a
+2. **App.** Built 2026-12-26. The button, with pasting below it; "Sign in again", which keeps queued transfers; a
    release build signed with the same key. New libraries: `androidx.credentials` 1.6.0 with its
    Play services part, and `googleid` 1.2.1. `gradle/verification-metadata.xml` has to be written
    again on Linux before anything builds. CI uses a stand-in for Google's sheet.

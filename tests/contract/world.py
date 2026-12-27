@@ -7,7 +7,8 @@ see or stop a real session: the process scan does list this machine's own claude
 of them runs under this world's projects directory, and a stop only signals pids that do.
 
     python3 -m tests.contract.world CMD...   runs CMD with RC_BASE and RC_TOKEN set, and for
-                                             v1 RC_TLS_BASE, RC_TLS_CA and RC_DEVICE_TOKEN
+                                             v1 RC_TLS_BASE, RC_TLS_CA, RC_DEVICE_TOKEN
+                                             and RC_GOOGLE, the stand-in for Google
 """
 
 import contextlib
@@ -29,7 +30,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Self
 
-from tests.contract.google import FakeGoogle
+from tests.contract.google import FakeGoogle, settings
 
 REPO = Path(__file__).resolve().parents[2]
 TOKEN = "contract-token-0123456789"
@@ -275,6 +276,7 @@ def main() -> int:
         (w.share / "hello.txt").write_text("hello\n")
         (w.share / "sub").mkdir()
         (w.more / "extra" / "delta").mkdir(parents=True)
+        (w.config / "google.json").write_text(settings())
         env = os.environ | {
             "RC_BASE": w.base,
             "RC_TOKEN": TOKEN,
@@ -282,6 +284,7 @@ def main() -> int:
             "RC_TLS_BASE": f"https://127.0.0.1:{w.tls_port}",
             "RC_TLS_CA": str(w.root / "cert.pem"),
             "RC_DEVICE_TOKEN": DEVICE_TOKEN,
+            "RC_GOOGLE": w.google.base,
         }
         code = subprocess.run(sys.argv[1:], env=env).returncode
         sys.stderr.write("--- server log\n" + w.log.read_text())

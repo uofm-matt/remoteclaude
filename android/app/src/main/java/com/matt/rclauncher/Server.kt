@@ -5,6 +5,8 @@ import com.matt.rclauncher.api.models.Folder
 import com.matt.rclauncher.api.models.LaunchRequest
 import com.matt.rclauncher.api.models.NewProject
 import com.matt.rclauncher.api.models.NewRoot
+import com.matt.rclauncher.api.models.PairingRequest
+import com.matt.rclauncher.api.models.PairingStart
 import com.matt.rclauncher.api.models.Problem
 import com.matt.rclauncher.api.models.ProjectResult
 import com.matt.rclauncher.api.models.Roots
@@ -44,8 +46,8 @@ import okio.BufferedSink
 internal class ServerProblem(val status: Int?, message: String, cause: Throwable? = null) :
     IOException(message, cause)
 
-/** The phone's side of a transfer failed: a file that cannot be read, a full disk. The caller's
- *  own reading and writing throws it, so that it is not taken for a lost connection. */
+/** The phone's side failed: a file that cannot be read, a full disk, no answer from Google. The
+ *  caller's own reading and writing throws it, so that it is not taken for a lost connection. */
 internal class PhoneProblem(message: String, cause: Throwable? = null) : IOException(message, cause)
 
 /** HTTPS as the server speaks it, TLS 1.3 and HTTP/1.1. No plain HTTP: OkHttp then refuses an
@@ -72,11 +74,28 @@ internal data class UploadTarget(val path: String, val sizeBytes: Long, val key:
  * halfway through an answer. Every failure is a [ServerProblem], and cancelling the coroutine
  * ends its request at once, unless it is still looking up a host name.
  */
-internal class Server(private val pairing: Pairing, client: OkHttpClient) {
+internal class Server(first: Pairing, client: OkHttpClient) {
+    @Volatile var pairing = first
+        private set
     val address get() = pairing.address
     private val http = client.newBuilder().addInterceptor { chain ->
         chain.proceed(chain.request().newBuilder().header("Authorization", "Bearer ${pairing.token}").build())
     }.build()
+
+    /** Goes on with a newer token for the same computer, also in what is under way. */
+    fun renew(newer: Pairing) {
+        require(newer.server == pairing.server) { "a token is for one computer" }
+        pairing = newer
+    }
+
+    /** What to sign in with, and the certificate that this answer came with. */
+    suspend fun startPairing(): Pair<PairingStart, ByteArray> =
+        send(request("pairing")) { decoded<PairingStart>(it) to it.handshake!!.peerCertificates.first().encoded }
+
+    suspend fun finishPairing(signIn: PairingRequest) = send(request("pairing").post(json(signIn)), wanted = 204) { }
+
+    /** Ends the token that asks, for good. */
+    suspend fun endPairing() = send(request("pairing").delete(), wanted = 204) { }
 
     suspend fun status(): Status = send(request("status")) { decoded(it) }
 

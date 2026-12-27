@@ -4,6 +4,8 @@ Human-facing chronological record; newest first. One entry per change — what a
 
 ## 2026-12-26
 
+- The app signs in with Google: a button on the pairing screen, and "Sign in again" in the last 30 days or once the token has ended, which keeps transfers going. "Pair again" now ends the phone's token on the computer too. Why: step 2 of `api/login.md`, so that no token has to be made on the computer and pasted.
+- CI builds a release APK (`remote-control-apk`) with the same key as before, so it installs over the old one. Why: a debug build lets anyone with the unlocked phone and a cable read the token.
 - Google sign-in on the server, after two reviews: a token that is over stays over (it was forgotten after 180 days, and signing in with a 90-day-old one said "works" when it did not); another address in `google.json` means another owner; a file that does not hold up turns the sign-in off; someone who hangs up, or a slow Google, no longer blocks the next sign-in; a token dated in the future is none. Why: the reviews reproduced each of these, and nothing noticed when 26 of 73 checks were taken out. The new tests cover the ones that matter.
 - The server can sign a phone in with Google (`GET`, `POST` and `DELETE /api/v1/pairing`), step 1 of `api/login.md`. The app cannot yet. Why: a token had to be made on the computer and pasted on the phone. It is off until `rcgo google set` has named the two Google clients, the owner's address and the home network, and it takes only that owner, only from there.
 - Every device token ends 90 days after it was made, the ones in use as well, and `getStatus` says when in `token_expires_at`. Why: a token copied off a phone worked until somebody noticed.
