@@ -36,6 +36,9 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "google" {
 		os.Exit(googleCommand(cfg, os.Args[2:]))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "login" {
+		os.Exit(loginCommand(cfg, os.Args[2:]))
+	}
 	if cfg.Token == "" {
 		log.Fatal("no launcher token: run install.sh (writes ~/.config/rc-launcher/token)")
 	}

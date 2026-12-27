@@ -138,8 +138,9 @@ after it was made, and the list says when.
   `launchctl kickstart -k gui/$(id -u)/com.matt.rc-https`.
 - It listens on every address. `RC_TLS_BIND=<address> ./install.sh --https` limits it to one, and a
   re-run keeps that.
-- launchd restarts it if it dies. The watchdog does not check it, so a hang shows up only as the
-  app's "can't reach" screen. Logs: `~/Library/Logs/rc-launcher/rc-https.log` and `.err`.
+- launchd or systemd restarts it if it dies. The watchdog asks it once a day, and only if this
+  computer is signed in, so a hang shows up mostly as the app's "can't reach" screen. Logs:
+  `~/Library/Logs/rc-launcher/rc-https.log` and `.err`.
 - On Linux it is the `rc-https.service` user unit: `systemctl --user restart rc-https.service`
   restarts it, `journalctl --user -u rc-https` has its log, and live sessions stay through a
   restart.
@@ -163,10 +164,40 @@ Google needs a project of type Personal with a Web client and an Android client 
 ```
 
 `--home` is where a phone may sign in. `--not-home` takes addresses out of it: the router, when it
-stands in for VPN devices, and any machine that is on the network but not in the house. Nothing in
-the file is a secret, and no restart is needed. The first sign-in from that address fixes the
+stands in for VPN devices, and any machine that is on the network but not in the house. No restart
+is needed. The first sign-in from that address fixes the
 account. Naming another address ends that: the old account can no longer sign a phone in, but phones
 it has signed in work until you revoke them (`rcgo token list`, `rcgo token revoke <id>`). Deleting `~/.config/rc-launcher/google.json` turns it off, and paired phones keep working.
+
+### Signing this computer in, for scripts and Claude sessions
+
+What runs on the computer can use the same API as the phone, with a login of its own:
+
+```sh
+~/.local/bin/rcgo login
+```
+
+It opens the browser, you pick the account, and `~/.config/rc-launcher/login-token` then holds a
+token for 90 days. Signing in again replaces it. The watchdog reminds you 30, 14, 7, 3, 2 and 1
+days before it ends, on the last day, and once a day after that. A 401 means the same: sign in
+again. Somebody has to be at the computer for it.
+
+It needs a third client in the same Google project, of the type Desktop app. Download its JSON file
+when you make it, because Google shows the secret only then. Add `--desktop <that file>` to the
+`rcgo google set` line above, with everything else that is on it, and delete the file afterwards.
+
+A call then looks like this. `api/v1.yaml` has the others.
+
+```sh
+TOKEN="$(cat ~/.config/rc-launcher/login-token)"; CA=~/.config/rc-launcher/tls/ca.pem; API=https://127.0.0.1:8788/api/v1
+curl -sS --cacert "$CA" -H "Authorization: Bearer $TOKEN" "$API/status"
+curl -sS --cacert "$CA" -H "Authorization: Bearer $TOKEN" --json '{"project":"myproject"}' "$API/launch"
+curl -sS --cacert "$CA" -H "Authorization: Bearer $TOKEN" --json '{"project":"myproject","kind":"launcher"}' "$API/stop"
+```
+
+A launch of a project that is live already starts nothing and says `"changed":false`. A `model` goes
+beside `project`, as one of the ids in the status. Python needs `ssl.create_default_context(cafile=…)`
+and a build that knows TLS 1.3, which Apple's `/usr/bin/python3` does not.
 
 ### A lost phone
 

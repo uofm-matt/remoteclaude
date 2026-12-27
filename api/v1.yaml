@@ -271,6 +271,9 @@ paths:
         The nonce for Google is `base64url(SHA-256(cert + "\n" + challenge + "\n" + token))`
         without padding, where `cert` and `token` are the SHA-256, in lowercase hex, of the
         certificate the server showed (DER) and of the device token.
+
+        A phone asks Google with `google_client_id`. `rcgo login`, on the computer itself, uses a
+        desktop client of its own, which the server takes from nowhere else.
       responses:
         "200":
           description: Good for 5 minutes, and until the server restarts.
@@ -305,7 +308,7 @@ paths:
         "403":
           description: |
             Not a sign-in of this computer's owner for this token and this certificate, or not
-            from the home network.
+            from where that kind of client may sign in.
           content:
             application/problem+json:
               schema: {$ref: "#/components/schemas/Problem"}
@@ -543,7 +546,8 @@ components:
           schema: {$ref: "#/components/schemas/Problem"}
     NotAtHome:
       description: |
-        Not from the home network. The owner names on the computer which addresses that is.
+        Not from the home network, which the owner names on the computer, and not from the computer
+        itself with a desktop client set up.
       content:
         application/problem+json:
           schema: {$ref: "#/components/schemas/Problem"}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"net/netip"
@@ -9,11 +10,13 @@ import (
 	"strings"
 )
 
-const googleUsage = `usage: rcgo google set --web ID --android ID --email you@gmail.com --home RANGE [--not-home ADDRESS]
+const googleUsage = `usage: rcgo google set --web ID --android ID --email you@gmail.com --home RANGE [--not-home ADDRESS] [--desktop FILE]
   --web, --android  the two client ids of one Google project
   --email           the account whose first sign-in is taken as the owner
   --home            where a phone may sign in, as in 192.168.0.0/24; more with commas
-  --not-home        addresses in there that are not home, the router first; more with commas`
+  --not-home        addresses in there that are not home, the router first; more with commas
+  --desktop         for ` + "`rcgo login`" + ` on this computer: what Google lets you download for a client of
+                    the type Desktop app, as client_secret_….json`
 
 // googleCommand runs `rcgo google set ...` and returns the exit code. The server reads the file
 // at each request, so nothing has to be restarted.
@@ -44,7 +47,7 @@ func googleCommand(cfg *Config, args []string) int {
 }
 
 func parseGoogle(args []string) (g googleFile, err error) {
-	var home, notHome string
+	var home, notHome, desktop string
 	fs := flag.NewFlagSet("google set", flag.ContinueOnError)
 	fs.SetOutput(new(strings.Builder)) // the caller prints the error with the usage
 	fs.StringVar(&g.Web, "web", "", "")
@@ -52,6 +55,7 @@ func parseGoogle(args []string) (g googleFile, err error) {
 	fs.StringVar(&g.Email, "email", "", "")
 	fs.StringVar(&home, "home", "", "")
 	fs.StringVar(&notHome, "not-home", "", "")
+	fs.StringVar(&desktop, "desktop", "", "")
 	if err := fs.Parse(args); err != nil {
 		return g, err
 	}
@@ -59,7 +63,7 @@ func parseGoogle(args []string) (g googleFile, err error) {
 		return g, fmt.Errorf("not understood: %q", fs.Arg(0))
 	}
 	for name, id := range map[string]string{"web": g.Web, "android": g.Android} {
-		if n, ok := strings.CutSuffix(id, ".apps.googleusercontent.com"); !ok || n == "" {
+		if !clientID(id) {
 			return g, fmt.Errorf("--%s is not a Google client id", name) // not shown: it may be the secret
 		}
 	}
@@ -77,5 +81,26 @@ func parseGoogle(args []string) (g googleFile, err error) {
 		}
 		g.NotHome = append(g.NotHome, a)
 	}
+	if desktop != "" {
+		b, err := os.ReadFile(desktop)
+		if err != nil {
+			return g, err
+		}
+		var f struct {
+			Installed struct {
+				ID     string `json:"client_id"`
+				Secret string `json:"client_secret"`
+			}
+		}
+		if err := json.Unmarshal(b, &f); err != nil || !clientID(f.Installed.ID) || f.Installed.Secret == "" {
+			return g, errors.New("--desktop is not Google's file for a Desktop app client")
+		}
+		g.Desktop, g.DesktopSecret = f.Installed.ID, f.Installed.Secret
+	}
 	return g, g.check()
+}
+
+func clientID(id string) bool {
+	n, ok := strings.CutSuffix(id, ".apps.googleusercontent.com")
+	return ok && n != ""
 }

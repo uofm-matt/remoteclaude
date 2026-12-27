@@ -75,6 +75,31 @@ well. The date is worked out from `created`, which every entry has, so nothing h
 An unknown token gets past the 401 on this one path only, for GET and POST, only in the exact form
 of step 1, and only when Google is set up.
 
+## The computer itself
+
+Decided 2026-12-26: one way in for everything, so a script or a Claude session on the computer signs
+in with Google too, once every 90 days, with `rcgo login`. It is steps 1 to 5 with a browser in
+place of the app:
+
+- Google's answer comes back to a port on `127.0.0.1` that is open only meanwhile. It holds a code,
+  which is worth nothing without a value the command kept to itself (PKCE), and a page that calls
+  the port without the right `state` gets a 404.
+- The client is one of the type Desktop app, so `aud` and `azp` are both that client. The server
+  takes the two as a pair: half of a phone's sign-in and half of a computer's do not add up.
+- **It counts from the computer itself only.** Google names the Android client for our app alone, but
+  any program anywhere can ask with a desktop client. So the home network is no help here, and
+  loopback is the rule.
+- The token is ended if it cannot be saved, and the one from before is ended once it is replaced.
+
+It adds no protection against what runs on the computer as its owner. That can run `rcgo token new`
+or write `devices.json`. What it gives is one kind of token everywhere, which ends and can be revoked.
+
+**A real sign-in, 2026-12-26,** with a scratch script: `aud` and `azp` are the desktop client, the
+nonce comes back as sent, `email_verified` is `true`, and any port on `127.0.0.1` will do without
+naming it to Google first. Google's page calls the client's secret optional. It is not: without it
+the answer was `client_secret is missing`. The same page says a desktop app cannot keep a secret, so
+nothing here counts on it. A refresh token comes along unasked and is dropped.
+
 ## Why only at home
 
 The way into the house may hang on the same Google account, since Tailscale can use Google as its
@@ -90,9 +115,10 @@ try. Google says who it is.
 
 | Where | What |
 |---|---|
-| `google.json`, written by `rcgo google set` | both client ids, the Gmail address, the home range. No secret |
+| `google.json`, written by `rcgo google set` | the client ids, the Gmail address, the home range, and the desktop client's secret, which protects nothing (below) |
 | `devices.json`, written by the server and `rcgo token` | the owner's `sub` and the address it was set for; per token its hash, name, date, and whether it has ended |
 | the phone | the token, sealed by the Keystore, as today |
+| `login-token`, written by `rcgo login` | the computer's own token, in a file only its owner can read |
 
 **Settings stay where they are.** Fork, worktree, the model and the roots describe one computer
 and are no use while it is off, so a hosted copy gains nothing. A second computer runs its own

@@ -161,6 +161,8 @@ func TestAGoogleFileThatDoesNotHoldUpIsOff(t *testing.T) {
 		"not_home misspelled":   {"not_home", "nothome"},
 		"router not in home":    {`"10.1.2.1"`, `"10.1.3.1"`},
 		"torn":                  {`"not_home":["10.1.2.1"]}`, ""},
+		"desktop, no secret":    {`"not_home"`, `"desktop_client":"desk","not_home"`},
+		"a secret for nobody":   {`"not_home"`, `"desktop_secret":"x","not_home"`},
 		"closed too early":      {`,"not_home"`, `},"not_home"`},
 		"a second one after it": {`"not_home":["10.1.2.1"]}`, `"not_home":["10.1.2.1"]}{"email":"new@gmail.com"}`},
 	} {

@@ -54,7 +54,8 @@ rcgo token revoke ID
 ```
 
 A token ends 90 days after it was made. A phone can also get one by signing in with Google, once
-`rcgo google set` has been run (`login.md`, and RUNBOOK, "Signing a phone in with Google").
+`rcgo google set` has been run (`login.md`, and RUNBOOK, "Signing a phone in with Google"). The
+computer itself gets one with `rcgo login`, in the same way (RUNBOOK, "Signing this computer in").
 
 ## Testing a server against `current.yaml` and `v1.yaml`
 

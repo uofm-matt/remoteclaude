@@ -33,13 +33,18 @@ const challengeLife = 5 * time.Minute
 
 var newToken = regexp.MustCompile(`^rcd_[A-Za-z0-9_-]{43}$`)
 
-// googleFile is google.json, written by `rcgo google set`. Nothing in it is a secret.
+// googleFile is google.json, written by `rcgo google set`.
 type googleFile struct {
 	Web     string         `json:"web_client"`
 	Android string         `json:"android_client"`
 	Email   string         `json:"email"`    // whose first sign-in is taken as the owner
 	Home    []netip.Prefix `json:"home"`     // where a new phone may pair
 	NotHome []netip.Addr   `json:"not_home"` // the router, and any host outside the house on the same network
+
+	// For `rcgo login`. Google asks for the secret and says a desktop app cannot keep one, so no
+	// check may count on it.
+	Desktop       string `json:"desktop_client,omitempty"`
+	DesktopSecret string `json:"desktop_secret,omitempty"`
 }
 
 func (c *Config) googleFile() string {
@@ -61,6 +66,9 @@ func (s *Server) google() (g googleFile, on bool) {
 func (g googleFile) check() error {
 	if g.Web == "" || g.Android == "" || g.Web == g.Android {
 		return errors.New("two different client ids are needed")
+	}
+	if (g.Desktop == "") != (g.DesktopSecret == "") || g.Desktop != "" && (g.Desktop == g.Web || g.Desktop == g.Android) {
+		return errors.New("the desktop client is a third client id and comes with its secret")
 	}
 	if !googleVouchesFor(g.Email) {
 		return fmt.Errorf("not a gmail.com address: %q", g.Email)
@@ -93,6 +101,21 @@ func (g googleFile) atHome(remote string) bool {
 	ap, err := netip.ParseAddrPort(remote)
 	ip := ap.Addr().Unmap()
 	return err == nil && !slices.ContainsFunc(g.NotHome, func(a netip.Addr) bool { return a.Unmap() == ip }) && slices.ContainsFunc(g.Home, func(p netip.Prefix) bool { return p.Contains(ip) })
+}
+
+// client is who may show a sign-in: its audience and its presenter.
+type client struct{ aud, azp string }
+
+// clients are the ones a caller at this address may use. Google names our Android client for our
+// app only, but any program anywhere can use the desktop one, so that is for this computer alone.
+func (g googleFile) clients(remote string) (cs []client) {
+	if g.atHome(remote) {
+		cs = append(cs, client{g.Web, g.Android})
+	}
+	if ap, err := netip.ParseAddrPort(remote); err == nil && ap.Addr().Unmap().IsLoopback() && g.Desktop != "" {
+		cs = append(cs, client{g.Desktop, g.Desktop})
+	}
+	return cs
 }
 
 // mayPair lets the two pairing calls show a token the server does not know yet.
@@ -149,7 +172,7 @@ func (s *Server) v1Challenge(w http.ResponseWriter, r *http.Request, q url.Value
 	switch {
 	case !on:
 		s.problem(w, r, 404, "sign-in with Google is not set up on this computer", false)
-	case !g.atHome(r.RemoteAddr):
+	case len(g.clients(r.RemoteAddr)) == 0:
 		s.problem(w, r, 403, "a phone signs in only on the home network, with Tailscale off", false)
 	case pairing.keys.ready(r.Context()) != nil:
 		s.problem(w, r, 409, "the computer cannot reach Google now", false)
@@ -187,7 +210,7 @@ func (s *Server) v1Pair(w http.ResponseWriter, r *http.Request, q url.Values) {
 	case s.deviceFor(tok): // sent again after a lost answer
 		s.v1NoContent(w)
 		return
-	case !g.atHome(r.RemoteAddr):
+	case len(g.clients(r.RemoteAddr)) == 0:
 		s.problem(w, r, 403, "a phone signs in only on the home network, with Tailscale off", false)
 		return
 	case !freshChallenge(in.Challenge, time.Now()):
@@ -197,7 +220,7 @@ func (s *Server) v1Pair(w http.ResponseWriter, r *http.Request, q url.Values) {
 		s.problem(w, r, 409, "the computer cannot read its certificate now", false)
 		return
 	}
-	who, err := pairing.keys.verify(r.Context(), in.IDToken, g.Web, g.Android, pairingNonce(cert.Certificate[0], in.Challenge, tok))
+	who, err := pairing.keys.verify(r.Context(), in.IDToken, g.clients(r.RemoteAddr), pairingNonce(cert.Certificate[0], in.Challenge, tok))
 	code, why := 403, "Google did not vouch for the owner of this computer"
 	switch {
 	case errors.Is(err, errNoKeys):

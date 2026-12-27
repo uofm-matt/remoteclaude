@@ -19,7 +19,9 @@ import json
 import os
 import platform
 import shutil
+import ssl
 import subprocess
+import urllib.error
 import urllib.request
 from datetime import datetime
 
@@ -38,6 +40,9 @@ LIVENESS_TIMEOUT = 5.0
 # open() past any HTTP_PROXY: a corporate proxy must not intercept the localhost probe and
 # report the launcher down. Named so tests can stub it.
 _open = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
+CONFIG = os.path.expanduser("~/.config/rc-launcher")
+TLS_PORT = int(os.environ.get("RC_TLS_PORT") or "8788")
+LOGIN_REMINDERS = {30, 14, 7, 3, 2, 1, 0}  # days left
 
 
 # title and message travel as argv, so no text is ever parsed as AppleScript
@@ -101,6 +106,54 @@ def check_launcher() -> str:
     return ""
 
 
+def login_days_left(now: datetime) -> int | None:
+    """Whole days until the token of `rcgo login` ends, -1 when it has, None when nobody has
+    signed in on this computer. An error means the HTTPS server gave no usable answer."""
+    try:
+        with open(os.path.join(CONFIG, "login-token")) as f:
+            token = f.read().strip()
+    except FileNotFoundError:
+        return None
+    trusted = ssl.create_default_context(cafile=os.path.join(CONFIG, "tls", "ca.pem"))
+    ask = urllib.request.Request(
+        f"https://127.0.0.1:{TLS_PORT}/api/v1/status",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    opener = urllib.request.build_opener(
+        urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=trusted)
+    )
+    try:
+        with opener.open(ask, timeout=20) as r:
+            ends = json.loads(r.read())["token_expires_at"]
+    except urllib.error.HTTPError as e:
+        if e.code == 401:
+            return -1
+        raise
+    return (datetime.fromisoformat(ends) - now).days
+
+
+def check_login(now: datetime) -> None:
+    """Remind that `rcgo login` is running out: sessions on this computer start others with its
+    token, and only a person at the computer can sign in again."""
+    if not (now.hour == 10 and now.minute < 30):  # this runs every 30 minutes
+        return
+    try:
+        left = login_days_left(now)
+    except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException) as e:
+        notify("RC launcher: HTTPS server", f"no answer on :{TLS_PORT}: {e!r}")
+        return
+    if left is None or left >= 0 and left not in LOGIN_REMINDERS:
+        return
+    when = {-1: "has ended", 0: "ends today", 1: "ends tomorrow"}.get(
+        left, f"ends in {left} days"
+    )
+    notify(
+        "RC launcher: sign in again",
+        f"The launcher login on this computer {when}. Run `rcgo login` there, or Claude "
+        "sessions cannot start others.",
+    )
+
+
 def main() -> None:
     # the watchdog can afford a longer probe than the badge
     state, detail = auth_status(timeout=20)
@@ -119,6 +172,7 @@ def main() -> None:
             "keep Remote Control working.",
         )
     check_disk()
+    check_login(datetime.now(MT))
 
 
 if __name__ == "__main__":
