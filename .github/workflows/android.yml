@@ -106,11 +106,11 @@ jobs:
           cmp "$RUNNER_TEMP/in-apk" "$RUNNER_TEMP/wanted"
           # one file, for every version of Android, and it is the one the manifest names
           [ "$(named xml/network_security_config | wc -l)" -eq 1 ]
-          config="$(awk '$3 == "xml/network_security_config" { print $2 }' "$RUNNER_TEMP/resources")"
+          id() { awk -v name="$1" '$1 == "resource" && $3 == name { print $2 }' "$RUNNER_TEMP/resources"; }
           "$aapt2" dump xmltree --file AndroidManifest.xml "$apk" > "$RUNNER_TEMP/manifest"
-          grep -q "networkSecurityConfig([^)]*)=@$config\$" "$RUNNER_TEMP/manifest"
+          grep -q "networkSecurityConfig([^)]*)=@$(id xml/network_security_config)\$" "$RUNNER_TEMP/manifest"
           "$aapt2" dump xmltree --file "$(named xml/network_security_config)" "$apk" | tee "$RUNNER_TEMP/config"
-          grep -q trust-anchors "$RUNNER_TEMP/config"
+          grep -q "src=@$(id raw/rc_ca)\$" "$RUNNER_TEMP/config"
           if [ "$(grep -c 'E: certificates' "$RUNNER_TEMP/config")" != 1 ] || grep -Eq '"(system|user)"' "$RUNNER_TEMP/config"; then
             echo '::error::the app trusts something besides the private CA'; exit 1; fi
           # by way of a file: grep -q closing a pipe early would read as "no key" under pipefail
@@ -135,7 +135,8 @@ jobs:
             echo '::error::RC_TOKEN buildConfigField is back in build.gradle.kts'; exit 1; fi
           if grep -rn 'secrets[.]RC_TOKEN' ../.github/workflows/; then
             echo '::error::a workflow references an RC_TOKEN secret again'; exit 1; fi
-          if unzip -p app/build/outputs/apk/release/app-release.apk 'classes*.dex' | strings | grep -qx 'RC_TOKEN'; then
+          unzip -p app/build/outputs/apk/release/app-release.apk 'classes*.dex' | strings > "$RUNNER_TEMP/dex"
+          if grep -qx 'RC_TOKEN' "$RUNNER_TEMP/dex"; then
             echo '::error::RC_TOKEN symbol present in the shipped dex'; exit 1; fi
           echo "guard OK: no token field, no secret wiring, dex clean"
 
