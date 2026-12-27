@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -149,16 +151,18 @@ func TestAGoogleFileThatDoesNotHoldUpIsOff(t *testing.T) {
 	w := newV1World(t)
 	const good = `{"web_client":"web","android_client":"app","email":"owner@gmail.com","home":["10.1.2.0/24"],"not_home":["10.1.2.1"]}`
 	for name, change := range map[string][2]string{
-		"no web client":        {`"web"`, `""`},
-		"no android client":    {`"app"`, `""`},
-		"a work address":       {"@gmail.com", "@example.com"},
-		"no home":              {`["10.1.2.0/24"],"not_home":["10.1.2.1"]`, "[]"},
-		"a home over IPv6":     {`["10.1.2.0/24"],"not_home":["10.1.2.1"]`, `["fd00::/64"]`},
-		"everywhere":           {`"10.1.2.0/24"`, `"0.0.0.0/0"`},
-		"everywhere over IPv6": {`"10.1.2.0/24"`, `"::/0"`},
-		"not_home misspelled":  {"not_home", "nothome"},
-		"router not in home":   {`"10.1.2.1"`, `"10.1.3.1"`},
-		"torn":                 {`"not_home":["10.1.2.1"]}`, ""},
+		"no web client":         {`"web"`, `""`},
+		"no android client":     {`"app"`, `""`},
+		"a work address":        {"@gmail.com", "@example.com"},
+		"no home":               {`["10.1.2.0/24"],"not_home":["10.1.2.1"]`, "[]"},
+		"a home over IPv6":      {`["10.1.2.0/24"],"not_home":["10.1.2.1"]`, `["fd00::/64"]`},
+		"everywhere":            {`"10.1.2.0/24"`, `"0.0.0.0/0"`},
+		"everywhere over IPv6":  {`"10.1.2.0/24"`, `"::/0"`},
+		"not_home misspelled":   {"not_home", "nothome"},
+		"router not in home":    {`"10.1.2.1"`, `"10.1.3.1"`},
+		"torn":                  {`"not_home":["10.1.2.1"]}`, ""},
+		"closed too early":      {`,"not_home"`, `},"not_home"`},
+		"a second one after it": {`"not_home":["10.1.2.1"]}`, `"not_home":["10.1.2.1"]}{"email":"new@gmail.com"}`},
 	} {
 		w.write("config/google.json", strings.Replace(good, change[0], change[1], 1), 0o600)
 		if _, on := w.s.google(); on {
@@ -176,10 +180,12 @@ func TestAStrangerIsNotToldAboutTheCertificate(t *testing.T) {
 	w, _ := newV1World(t), fakeGoogle(t)
 	w.certified()
 	w.googleOn("127.0.0.0/24")
+	tok := fresh()
+	ch := w.challenge(tok)
 	if err := os.Remove(filepath.Join(w.root, "config/server.pem")); err != nil {
 		t.Fatal(err)
 	}
-	if c := w.pair(fresh(), "x", "x"); c != 409 {
+	if c := w.pair(tok, ch, "x"); c != 409 {
 		t.Error("no certificate:", c, "want 409")
 	}
 }
@@ -324,6 +330,95 @@ func TestWhatCountsAsKeysFromGoogle(t *testing.T) {
 		if err := k.ready(t.Context()); (err == nil) != x.want {
 			t.Errorf("%s: %v", name, err)
 		}
+		srv.Close()
+	}
+}
+
+// slowGoogle has given one key, and then does not answer until done is called.
+func slowGoogle(t *testing.T, key string) (k *keySet, asked chan bool, done func()) {
+	asked, hang := make(chan bool, 9), make(chan bool)
+	var first atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if first.Swap(true) {
+			asked <- true
+			<-hang
+		}
+		_, _ = w.Write([]byte(key))
+	}))
+	k = &keySet{url: srv.URL, client: srv.Client(), now: time.Now}
+	if err := k.ready(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	k.now = func() time.Time { return time.Now().Add(2 * time.Minute) } // so an unknown key is looked up again
+	done = sync.OnceFunc(func() { close(hang) })
+	t.Cleanup(func() { done(); srv.Close() })
+	return k, asked, done
+}
+
+// A made-up key id has the keys fetched again. That must not hold up a sign-in whose key is there.
+func TestAForgeryDoesNotHoldUpTheOwner(t *testing.T) {
+	k, asked, done := slowGoogle(t, `{"keys":[{"kid":"real","kty":"RSA","alg":"RS256","use":"sig","n":"AQAB","e":"AQAB"}]}`)
+	forged, owner := make(chan error, 1), make(chan error, 1)
+	go func() { _, err := k.key(t.Context(), "forged"); forged <- err }()
+	select {
+	case <-asked:
+	case err := <-forged:
+		t.Fatal("the keys were not asked for:", err)
+	}
+	go func() {
+		_, err := k.key(t.Context(), "real")
+		owner <- errors.Join(err, k.ready(t.Context()))
+	}()
+	select {
+	case err := <-owner:
+		if err != nil {
+			t.Error(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Error("the owner waits for the forgery")
+	}
+	done()
+	if err := <-forged; !errors.Is(err, errNoKey) {
+		t.Error("the forgery gets:", err)
+	}
+}
+
+// Who the owner is counts at the moment a phone is let in, not when its sign-in began.
+func TestASignInUnderWayDoesNotOutliveItsOwner(t *testing.T) {
+	for name, then := range map[string]string{
+		"another owner": `{"web_client":"web","android_client":"app","email":"new@gmail.com","home":["127.0.0.0/24"]}`,
+		"turned off":    `{"email":"owner@gmail.com"}`,
+	} {
+		w, g := newV1World(t), fakeGoogle(t)
+		mac := w.certified()
+		w.googleOn("127.0.0.0/24")
+		tok := fresh()
+		ch := w.challenge(tok)
+		id := g.sign(map[string]any{"nonce": pairingNonce(mac, ch, tok)})
+		given := pairing.keys
+		arrived, hang := make(chan bool, 9), make(chan bool)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			arrived <- true
+			<-hang
+			http.Redirect(w, r, given.url, http.StatusFound)
+		}))
+		pairing.keys = &keySet{url: srv.URL, client: http.DefaultClient, now: time.Now} // which follows it
+		code := make(chan int)
+		go func() { code <- w.pair(tok, ch, id) }()
+		select {
+		case <-arrived:
+		case c := <-code:
+			t.Fatal(name, ": the keys were not asked for:", c)
+		}
+		w.write("config/google.json", then, 0o600)
+		close(hang)
+		if c := <-code; c != 403 || w.st(tok) != 401 {
+			t.Errorf("%s: %d, want 403", name, c)
+		}
+		if f, _ := readDevices(w.s.cfg.deviceFile()); f.Owner != "" {
+			t.Errorf("%s: the old account is the owner", name)
+		}
+		pairing.keys = given
 		srv.Close()
 	}
 }

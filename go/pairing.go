@@ -52,7 +52,8 @@ func (s *Server) google() (g googleFile, on bool) {
 	}
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.DisallowUnknownFields() // a misspelled not_home would make the router home
-	return g, d.Decode(&g) == nil && g.check() == nil
+	// Valid too, because Decode alone stops where the first value ends
+	return g, json.Valid(b) && d.Decode(&g) == nil && g.check() == nil
 }
 
 // check holds for the command and for a file written by hand.
@@ -203,7 +204,7 @@ func (s *Server) v1Pair(w http.ResponseWriter, r *http.Request, q url.Values) {
 	case errors.Is(err, errClock):
 		code, why = 409, "this computer's clock and Google's differ too much"
 	case err == nil:
-		switch err = s.admit(g, who, tok, in.Name); {
+		switch err = s.admit(who, tok, in.Name); {
 		case errors.Is(err, errEnded):
 			code, why = 409, "this token has ended, start again"
 		case err != nil && !errors.Is(err, errNotOwner):
@@ -220,9 +221,13 @@ func (s *Server) v1Pair(w http.ResponseWriter, r *http.Request, q url.Values) {
 }
 
 // admit is the only way in, and it only ever adds. Everything is decided under the file lock.
-func (s *Server) admit(g googleFile, who claims, tok, name string) error {
+func (s *Server) admit(who claims, tok, name string) error {
 	sum := hashOf(tok)
 	return updateDevices(s.cfg.deviceFile(), func(f *deviceFile) error {
+		g, on := s.google() // again: it may have changed while Google was asked
+		if !on {
+			return errNotOwner
+		}
 		// another address in google.json means another owner: the old account may be the stolen one
 		if !strings.EqualFold(f.OwnerEmail, g.Email) {
 			f.Owner, f.OwnerEmail = "", g.Email
