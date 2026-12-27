@@ -36,9 +36,11 @@ import java.net.InetAddress
 import java.net.Socket
 import java.net.URI
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.KeyGenerator
 import javax.net.ssl.SSLSocket
 import kotlin.random.Random
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -47,6 +49,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.conscrypt.Conscrypt
 import org.junit.After
@@ -55,6 +58,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -322,6 +326,53 @@ class PhoneTest {
         remove(name)
         remove("second.bin")
         context.contentResolver.delete(uri, null, null)
+    }
+
+    @Test fun aTokenThatCannotBeKeptDoesNotReplaceTheOldOne() {
+        signIn()
+        val first = app.server.value!!.pairing
+        val folder = File(context.dataDir, "shared_prefs")
+        assertTrue(folder.setWritable(false))  // nothing can be saved, as on a full disk
+        try {
+            assertThrows(PhoneProblem::class.java) { runBlocking { withContext(Dispatchers.Main) { app.signInAgain(context) } } }
+        } finally {
+            folder.setWritable(true)
+        }
+        assertEquals(first, app.server.value!!.pairing)
+        runBlocking {
+            delay(1_000)  // the old token would be ended by now
+            app.connect(first).status()
+        }
+    }
+
+    @Test fun aSecondTapDoesNotStartASecondSignIn() {
+        val asked = AtomicInteger()
+        app.google = { _, _, nonce -> asked.incrementAndGet(); withContext(Dispatchers.IO) { signed(nonce) } }
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val model = PairViewModel(app).apply { address = base }
+            repeat(2) { model.signIn(context) }
+        }
+        runBlocking {
+            withTimeout(20_000) { app.server.first { it != null } }
+            delay(2_000)
+        }
+        assertEquals(1, asked.get())
+    }
+
+    @Test fun pairingAgainWinsOverASignInUnderWay() {
+        signIn()
+        val asked = CompletableDeferred<Unit>()
+        val answer = CompletableDeferred<Unit>()
+        app.google = { _, _, nonce -> asked.complete(Unit); answer.await(); withContext(Dispatchers.IO) { signed(nonce) } }
+        runBlocking(Dispatchers.Main) {
+            val model = LauncherViewModel(app).apply { signInAgain(context) }
+            withTimeout(20_000) { asked.await() }
+            app.signOut()
+            answer.complete(Unit)
+            assertNull(withTimeoutOrNull(3_000) { model.messages.first() })
+        }
+        assertNull(app.server.value)
+        assertNull(PairingStore(context).load())
     }
 
     @Test fun settingsReachTheServer() {

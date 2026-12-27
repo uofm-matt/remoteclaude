@@ -16,8 +16,10 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
 import mockwebserver3.SocketEffect
 import okhttp3.Call
 import okhttp3.EventListener
@@ -71,6 +73,22 @@ class ServerAnswersTest {
         assertEquals("The server answered 502", problem(answer(502, "<html>")) { server.status() }.message)
         val cut = answer(401, """{"detail":"no"}""").onResponseBody(SocketEffect.ShutdownConnection)
         assertEquals(401, problem(cut) { server.download("a") { } }.status)
+    }
+
+    /** The request left with the old token, and the phone signed in again before it arrived. */
+    @Test fun anUploadGoesOnWhenItsTokenIsRenewedOnTheWay() = runBlocking {
+        val asked = mutableListOf<String?>()
+        fake.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                asked += request.headers["Authorization"]
+                if (asked.size > 1) return answer(200, """{"received":0,"stored":true}""").build()
+                server.renew(Pairing(server.pairing.server, "rcd_newer"))
+                return answer(401, """{"detail":"no valid device token"}""", "application/problem+json").build()
+            }
+        }
+        val target = UploadTarget("a", 1, "0123456789abcdef")
+        sendUntilStored({ server.uploadState(target) }, { error("it is stored") }, { })
+        assertEquals(listOf<String?>("Bearer rcd_x", "Bearer rcd_newer"), asked)
     }
 
     @Test fun aRedirectIsNotFollowed() {
