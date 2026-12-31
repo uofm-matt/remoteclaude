@@ -460,7 +460,7 @@ Change one, check the other two. The Android app left it on 2026-12-25 for v1's 
   off on the phone — ops-notes side. Test the LAN IP from the Mac itself first.
 - **`tmux: command not found` in the err log**: PATH in the plist; confirm
   `/opt/homebrew/bin/tmux` exists.
-- **Turn it off after the power week**: `./uninstall.sh`, and switch auto-login
+- **Turn it off when you no longer need it**: `./uninstall.sh`, and switch auto-login
   back off in System Settings.
 
 ## Remote re-login (if the claude.ai login lapses while you're away)

@@ -106,7 +106,7 @@ def page() -> bytes:
 
 def rc_name(proj: str) -> str:
     """The Remote Control session name the phone app shows — hostname-prefixed so a
-    session's Mac origin is visible in the app's own list (myhost/proj)."""
+    session's Mac origin is visible in the app's own list (host/proj)."""
     return f"{cfg.HOST}/{proj}"
 
 

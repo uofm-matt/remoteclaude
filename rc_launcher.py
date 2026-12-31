@@ -348,7 +348,7 @@ class Handler(rc_http.SafeHandler):
         bytes were NOT written. Single-writer assumption: one page sends one file at a time,
         so the .rcpart has no lock. Two clients resuming the same file at once (two tabs, phone
         and Mac) each truncate it to their own offset and can finalize a file with a gap while
-        reporting done; a known gap, tracked in TODO.md, not reachable from a single page."""
+        reporting done; a known gap, not reachable from a single page."""
         remaining = length
         try:
             with rc_share.open_temp(tmp) as f:
