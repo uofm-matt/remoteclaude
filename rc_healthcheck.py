@@ -6,7 +6,9 @@
 project tap dies silently and you can't re-login from the phone — you're
 locked out until you're back at the Mac. This runs on a timer (LaunchAgent),
 checks `claude auth status`, and notifies on failure so you fix it before you
-need it. Healthy runs just append a line to the log and stay quiet.
+need it. It also checks free disk space, that the launcher answers, and once a
+day how long this computer's `rcgo login` has left. Healthy runs just append a
+line to the log and stay quiet.
 
 Set RC_NOTIFY_URL to an ntfy topic (or any webhook) to also get a phone push;
 unset, it falls back to a local desktop notification (macOS or Linux) only.
@@ -29,9 +31,7 @@ NOTIFY_URL = os.environ.get("RC_NOTIFY_URL", "")
 SHARE = os.path.realpath(
     os.path.expanduser(os.environ.get("RC_SHARE_DIR", "~/rc-share"))
 )
-PORT = int(
-    os.environ.get("RC_LAUNCHER_PORT") or "8787"
-)  # empty env must not ValueError
+PORT = int(os.environ.get("RC_LAUNCHER_PORT") or "8787")  # empty must not ValueError
 # absolute floor beats a percent: 10% of 1 TB is still 100 GB of false calm
 MIN_FREE_GB = 5.0
 LIVENESS_TIMEOUT = 5.0
@@ -92,9 +92,8 @@ def check_launcher() -> str:
             body = json.loads(r.read())
         if isinstance(body, dict) and "version" in body:
             return body["version"]
-        problem = (
-            "unexpected /version response"  # something other than the launcher answered
-        )
+        # something other than the launcher answered
+        problem = "unexpected /version response"
     except (OSError, ValueError, http.client.HTTPException) as e:
         # refused / timeout / HTTPError(OSError) / bad JSON / truncated or malformed HTTP
         problem = str(e) or type(e).__name__
@@ -107,9 +106,7 @@ def main() -> None:
     state, detail = auth_status(timeout=20)
     if state == "unknown":  # one slow start of claude is no login problem
         state, detail = auth_status(timeout=20)
-    version = (
-        check_launcher()
-    )  # notifies if the launcher is down; returns the live build
+    version = check_launcher()
     print(
         f"{datetime.now(MT):%Y-%m-%d %H:%M:%S} MT  login={state} build={version} "
         f"{detail}".rstrip(),

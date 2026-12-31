@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -29,16 +30,10 @@ func (s *Server) git(ctx context.Context, path string, args ...string) (string, 
 }
 
 func hasGitDir(path string) bool {
-	for here := realpathFull(path); ; {
-		if _, err := os.Stat(filepath.Join(here, ".git")); err == nil {
-			return true
-		}
-		up := filepath.Dir(here)
-		if up == here {
-			return false
-		}
-		here = up
-	}
+	return slices.ContainsFunc(lineage(realpathFull(path)), func(dir string) bool {
+		_, err := os.Stat(filepath.Join(dir, ".git"))
+		return err == nil
+	})
 }
 
 // gitState is {branch, dirty} for proj's work tree, or nil when it is not a repo, git is

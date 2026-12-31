@@ -2,7 +2,6 @@ package main
 
 import (
 	_ "embed"
-	"encoding/json"
 	"fmt"
 	"os"
 	"sort"
@@ -22,19 +21,11 @@ var htmlEscaper = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", `"
 
 func htmlEscape(s string) string { return htmlEscaper.Replace(s) }
 
-// jsLiteral is JSON for a <script> body; '<' is escaped so '</script>' cannot break out.
-func jsLiteral(v any) string {
-	b, _ := json.Marshal(v)
-	return strings.ReplaceAll(string(b), "<", `\u003c`)
-}
-
 // sharePage fills the page in one pass, so injected data is never rescanned.
 func (s *Server) sharePage(target, rel string) []byte {
-	host, _ := os.Hostname()
-	host, _, _ = strings.Cut(host, ".")
 	return []byte(strings.NewReplacer(
-		"__REL__", jsLiteral(strings.TrimRight(rel, "/")),
-		"__HOST__", htmlEscape(host),
+		"__REL__", jsValue(strings.TrimRight(rel, "/")),
+		"__HOST__", htmlEscape(hostName()),
 		"__CRUMB__", crumbHTML(rel),
 		"__ROWS__", s.rowsHTML(target, rel),
 	).Replace(filesPage))

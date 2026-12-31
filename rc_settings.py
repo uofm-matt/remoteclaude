@@ -44,9 +44,9 @@ MODELS = frozenset(MODEL_ALIASES.values())
 
 
 def resolve_model(value: str) -> str | None:
-    """A ?model= value -> the allowlisted value to pass as --model (a bare family name or a
-    full ID), or None if unrecognized. Accepts an alias or a full ID from the table; empty
-    falls back to the RC_MODEL default (operator-set, so trusted even outside the table)."""
+    """A ?model= value -> the value to pass as --model, or None if unrecognized. An alias or a
+    full ID from the table gives the full ID; empty gives the RC_MODEL default as it is set
+    (operator-set, so trusted even outside the table)."""
     if not value:
         return MODEL
     return value if value in MODELS else MODEL_ALIASES.get(value)

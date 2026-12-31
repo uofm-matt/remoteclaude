@@ -84,9 +84,7 @@ def status_payload() -> dict:
 
 
 def page() -> bytes:
-    """status_payload() rendered as the launcher page, plus the two things only a page
-    load pays for: the project list (scanned once and shared with git_states) and the
-    per-repo branch/dirty badges."""
+    """status_payload() rendered as the launcher page."""
     live = status_payload()
     projs = live["projects"]
     return fill(

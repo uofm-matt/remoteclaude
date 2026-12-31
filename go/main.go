@@ -19,7 +19,7 @@ import (
 )
 
 // Server holds the shared state every route needs. Route code lives in share.go (files and
-// uploads), sessions.go (launch, stop, create, settings, roots) and status.go (the page,
+// uploads), sessions.go (launch, stop, create, roots), settings.go and status.go (the page,
 // /status, /version); this file owns auth, routing and the response helpers.
 type Server struct {
 	cfg *Config

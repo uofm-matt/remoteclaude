@@ -1,6 +1,7 @@
 package main
 
 import (
+	"container/list"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -96,6 +97,9 @@ type state struct {
 	mu        sync.Mutex
 	launching map[string]bool
 	trustMu   sync.Mutex
+
+	upload *uploadState
+	locks  sync.Map // project -> *sync.Mutex, see lockProject
 }
 
 var states sync.Map // *Server -> *state
@@ -108,7 +112,9 @@ func (s *Server) st() *state {
 	if v, ok := states.Load(s); ok {
 		return v.(*state)
 	}
-	st := &state{launching: map[string]bool{}}
+	st := &state{launching: map[string]bool{}, upload: &uploadState{
+		paths: map[string]*pathLock{}, stored: map[string]*list.Element{}, order: list.New(),
+	}}
 	st.login = newTTLCache(seconds(60), func(struct{}) string { return s.probeLogin() })
 	st.git = newTTLCache(seconds(s.cfg.GitTTL), s.gitState)
 	st.desk = newTTLCache(seconds(s.cfg.DeskTTL), func(struct{}) []claudeProc { return scanClaudes() })
