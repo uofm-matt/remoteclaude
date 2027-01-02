@@ -131,6 +131,15 @@ class Access(ContractCase):
         self.assertFalse((self.world.projects / "made").exists())
         self.assertFalse((self.world.config / "settings.json").exists())
 
+    def test_the_cookie_alone_changes_nothing(self):
+        before = self.status()
+        for path in CHANGES:
+            with self.subTest(path=path):
+                headers = {"Cookie": spec.COOKIE["Cookie"]}
+                reply = self.client.raw("GET", path, headers=headers)
+                self.assertEqual(reply.status, 403)
+        self.assertEqual(self.status(), before)
+
     def test_no_answer_opens_the_routes_to_other_sites(self):
         for method in ("GET", "OPTIONS"):
             headers = {"Origin": "http://example.com", **spec.COOKIE}

@@ -4,10 +4,11 @@ __pycache__/
 coverage.json
 coverage.xml
 .ruff_cache/
-# .claude/ is private (review.toml carries the panel address) except the refutation record,
-# which travels with the code (decision 2026-09-02): claims plus the measurements that killed them
-.claude/*
-!.claude/refutations.md
+.claude/
+# working notes, kept on this computer only
+CHANGELOG.md
+CLAUDE.md
+TODO.md
 uv.lock
 
 # local planning/findings docs — carry private lab topology + home paths, never commit to the public repo

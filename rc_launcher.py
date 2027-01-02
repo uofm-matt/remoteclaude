@@ -30,6 +30,17 @@ import rc_share
 import rc_tmux
 
 
+def _token_in_address(q: dict) -> bool:
+    given = q.get("token", [""])[0].encode()
+    return bool(cfg.TOKEN) and hmac.compare_digest(given, cfg.TOKEN.encode())
+
+
+# The routes that change something, all reached by GET. The cookie alone does not open them:
+# a browser sends it for a page on another port of this host too. Our page adds a header,
+# which another origin cannot do without a permission this server never gives.
+_ACTIONS = frozenset(("/launch", "/stop", "/create", "/addroot", "/settings"))
+
+
 def _is_files(path: str) -> bool:
     """The /files subtree, matched the same way by every verb — '/files' itself or
     anything under it, never a '/filesomething' sibling."""
@@ -98,11 +109,11 @@ class Handler(rc_http.SafeHandler):
         on that first load, so the token stays out of later request URLs and logs."""
         if not cfg.TOKEN:
             return False
+        if _token_in_address(q):
+            return True
         # bytes: compare_digest raises on a non-ASCII str, and one bad cookie beside the
         # token must not hide it, so the header is split by hand
         token = cfg.TOKEN.encode()
-        if hmac.compare_digest(q.get("token", [""])[0].encode(), token):
-            return True
         pairs = (c.partition("=") for c in self.headers.get("Cookie", "").split(";"))
         return any(
             k.strip() == "rc_token" and hmac.compare_digest(v.strip().encode(), token)
@@ -119,11 +130,13 @@ class Handler(rc_http.SafeHandler):
         self._guard_body()
         u = urlsplit(self.path)
         q = parse_qs(u.query)
-        if u.path == "/version":  # unauthenticated: leaks only a source hash, doubles
-            return self._json(
-                {"version": cfg.VERSION}
-            )  # as the watchdog liveness probe
-        if not self._authed(q):
+        # unauthenticated: leaks only a source hash, doubles as the watchdog liveness probe
+        if u.path == "/version":
+            return self._json({"version": cfg.VERSION})
+        if not self._authed(q) or (
+            u.path in _ACTIONS
+            and not (self.headers.get("X-RC-Page") or _token_in_address(q))
+        ):
             return self._send(403, b"forbidden")
         match u.path:
             case "/":
@@ -349,7 +362,7 @@ class Handler(rc_http.SafeHandler):
         bytes were NOT written. Single-writer assumption: one page sends one file at a time,
         so the .rcpart has no lock. Two clients resuming the same file at once (two tabs, phone
         and Mac) each truncate it to their own offset and can finalize a file with a gap while
-        reporting done; a known gap, tracked in TODO.md, not reachable from a single page."""
+        reporting done; a known gap, not reachable from a single page."""
         remaining = length
         try:
             with rc_share.open_temp(tmp) as f:

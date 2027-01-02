@@ -19,7 +19,7 @@ import (
 )
 
 // Server holds the shared state every route needs. Route code lives in share.go (files and
-// uploads), sessions.go (launch, stop, create, settings, roots) and status.go (the page,
+// uploads), sessions.go (launch, stop, create, roots), settings.go and status.go (the page,
 // /status, /version); this file owns auth, routing and the response helpers.
 type Server struct {
 	cfg *Config
@@ -35,6 +35,9 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == "google" {
 		os.Exit(googleCommand(cfg, os.Args[2:]))
+	}
+	if len(os.Args) > 1 && os.Args[1] == "login" {
+		os.Exit(loginCommand(cfg, os.Args[2:]))
 	}
 	if cfg.Token == "" {
 		log.Fatal("no launcher token: run install.sh (writes ~/.config/rc-launcher/token)")
@@ -127,7 +130,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.send(w, r, http.StatusNotFound, []byte("not found"), sendOpts{closeConn: r.ContentLength != 0})
 		return
 	}
-	if !s.authed(r, q) {
+	acts := r.Method == http.MethodGet && actions[r.URL.Path]
+	if !s.authed(r, q) || acts && r.Header.Get("X-RC-Page") == "" && !s.tokenInAddress(q) {
 		s.send(w, r, 403, []byte("forbidden"), sendOpts{closeConn: r.Method == http.MethodPut})
 		return
 	}
@@ -144,6 +148,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.send(w, r, 501, []byte("unsupported"), sendOpts{closeConn: true})
 	}
 }
+
+// The routes that change something, all reached by GET. The cookie alone does not open them: a
+// browser sends it for a page on another port of this host too. Our page adds a header, which
+// another origin cannot do without a permission this server never gives.
+var actions = map[string]bool{"/launch": true, "/stop": true, "/create": true, "/addroot": true, "/settings": true}
 
 func isFiles(path string) bool { return path == "/files" || strings.HasPrefix(path, "/files/") }
 
@@ -190,13 +199,17 @@ func (s *Server) routeHead(w http.ResponseWriter, r *http.Request, q url.Values)
 	s.headUpload(w, r)
 }
 
+func (s *Server) tokenInAddress(q url.Values) bool {
+	return s.cfg.Token != "" && subtle.ConstantTimeCompare([]byte(q.Get("token")), []byte(s.cfg.Token)) == 1
+}
+
 // authed: the token in ?token= or in an rc_token cookie, compared in constant time.
 func (s *Server) authed(r *http.Request, q url.Values) bool {
 	if s.cfg.Token == "" {
 		return false
 	}
 	want := []byte(s.cfg.Token)
-	if subtle.ConstantTimeCompare([]byte(q.Get("token")), want) == 1 {
+	if s.tokenInAddress(q) {
 		return true
 	}
 	// Only the first Cookie header line is read, like the Python server.

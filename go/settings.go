@@ -141,12 +141,7 @@ func (s *Server) setToggle(name string, on bool) (string, string) {
 	if name != "fork" && name != "worktree" {
 		return "badname", "unknown setting " + pyRepr(name)
 	}
-	settingsMu.Lock()
-	defer settingsMu.Unlock()
-	t := s.toggles()
-	t[name] = on
-	b, _ := json.Marshal(t)
-	if err := writeAtomic(s.cfg.SettingsFile, "settings.", b); err != nil {
+	if err := s.storeToggles(map[string]bool{name: on}); err != nil {
 		return "failed", err.Error()
 	}
 	return "set", ""

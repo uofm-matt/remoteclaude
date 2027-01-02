@@ -87,10 +87,7 @@ func splitWS(s string, n int) []string {
 // desk session, which stays. A prompt that starts just like the subcommand ("rc --help says ...")
 // is taken for it: ps shows no difference.
 func isRemote(command string) bool {
-	args := strings.Fields(command)
-	// a claude that is a script runs as its interpreter's argument: /bin/sh /x/claude --model ...
-	program := slices.IndexFunc(args, func(w string) bool { return filepath.Base(w) == "claude" })
-	args = args[min(max(program, 0)+1, len(args)):]
+	args := claudeArgs(command)
 	for i := 0; i < len(args); i++ {
 		name, _, _ := strings.Cut(args[i], "=")
 		switch {
@@ -106,11 +103,39 @@ func isRemote(command string) bool {
 	return false
 }
 
+// claudeArgs is what follows claude on a command line as ps prints it.
+func claudeArgs(command string) []string {
+	args := strings.Fields(command)
+	// a claude that is a script runs as its interpreter's argument: /bin/sh /x/claude --model ...
+	program := slices.IndexFunc(args, func(w string) bool { return filepath.Base(w) == "claude" })
+	return args[min(max(program, 0)+1, len(args)):]
+}
+
+// isHeadless: whether claude runs in print mode, as a script or an agent starts it: no session
+// to badge, to block a launch or to close. As in isRemote, the option counts only behind
+// options known to end before it, so every doubt ends as a session.
+func isHeadless(command string) bool {
+	args := claudeArgs(command)
+	for i := 0; i < len(args); i++ {
+		name, _, _ := strings.Cut(args[i], "=")
+		switch {
+		case name == "-p" || name == "--print":
+			return true
+		case oneWordValue[args[i]]:
+			i++
+		case !oneWordValue[name] && !noValue[name]:
+			return false
+		}
+	}
+	return false
+}
+
 var nothingOrOption = regexp.MustCompile(`^($|--?[a-z])`)
 
 // oneWordValue: options whose value is always there and never holds a space.
 var oneWordValue = map[string]bool{
 	"--model": true, "--fallback-model": true, "--permission-mode": true, "--effort": true, "--session-id": true,
+	"--output-format": true, "--input-format": true,
 }
 
 // noValue: options without one.
@@ -165,18 +190,18 @@ func scanClaudes() []claudeProc {
 	if len(pids) == 0 {
 		return nil
 	}
-	remote := map[string]bool{}
+	remote, headless := map[string]bool{}, map[string]bool{}
 	ps := tool("ps", "/bin/ps", "/usr/bin/ps")
 	for _, ln := range strings.Split(runTool(ps, "-ww", "-o", "pid=", "-o", "command=", "-p", strings.Join(pids, ",")), "\n") {
 		if f := splitWS(ln, 2); len(f) == 2 {
-			remote[f[0]] = isRemote(f[1])
+			remote[f[0]], headless[f[0]] = isRemote(f[1]), isHeadless(f[1])
 		}
 	}
 	cwds := procCwds(pids)
 	var out []claudeProc
 	for _, pid := range pids {
 		cwd, ok := cwds[pid]
-		if !ok {
+		if !ok || headless[pid] {
 			continue
 		}
 		n, err := strconv.Atoi(pid)

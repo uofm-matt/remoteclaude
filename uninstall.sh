@@ -35,7 +35,7 @@ case "$OS" in
     ;;
   Linux)
     U="$HOME/.config/systemd/user"
-    for name in rc-launcher.service rc-healthcheck.timer; do
+    for name in rc-launcher.service rc-https.service rc-healthcheck.timer; do
       [ -f "$U/$name" ] || continue
       # one that did not stop keeps its file, which is how the next run knows of it
       if systemctl --user disable --now "$name"; then delete "$U/$name"
@@ -71,6 +71,6 @@ else
 fi
 
 [ "$left" = 1 ] || echo "rc-launcher unloaded; its sessions stopped."
-echo "(kept in ~/.config/rc-launcher: the token, the device tokens, google.json, and in tls/ the private CA and its key."
+echo "(kept in ~/.config/rc-launcher: the token, the device tokens, this computer's login-token, google.json, and in tls/ the private CA and its key."
 echo " Delete them to rotate. The Go server's binary stays at ~/.local/bin/rcgo.)"
 exit "$left"

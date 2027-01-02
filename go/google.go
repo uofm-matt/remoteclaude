@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -179,7 +180,7 @@ func maxAge(h http.Header) time.Duration {
 }
 
 // verify returns who signed in. The caller decides whether that is the owner.
-func (s *keySet) verify(ctx context.Context, token, aud, azp, nonce string) (claims, error) {
+func (s *keySet) verify(ctx context.Context, token string, from []client, nonce string) (claims, error) {
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {
 		return claims{}, errors.New("not a JWT")
@@ -211,10 +212,8 @@ func (s *keySet) verify(ctx context.Context, token, aud, azp, nonce string) (cla
 	switch {
 	case c.Iss != "https://accounts.google.com" && c.Iss != "accounts.google.com":
 		return claims{}, errors.New("wrong issuer")
-	case c.Aud != aud:
-		return claims{}, errors.New("wrong audience")
-	case c.Azp != azp:
-		return claims{}, errors.New("wrong presenter")
+	case !slices.Contains(from, client{c.Aud, c.Azp}): // as a pair, or two halves would do
+		return claims{}, errors.New("not one of our clients")
 	case c.Sub == "":
 		return claims{}, errors.New("no person")
 	case nonce == "" || subtle.ConstantTimeCompare([]byte(c.Nonce), []byte(nonce)) != 1:

@@ -21,6 +21,7 @@ HEALTH_PLIST = "Library/LaunchAgents/com.matt.rc-healthcheck.plist"
 HTTPS_PLIST = "Library/LaunchAgents/com.matt.rc-https.plist"
 UNIT = ".config/systemd/user/rc-launcher.service"
 HEALTH_UNIT = ".config/systemd/user/rc-healthcheck.service"
+HTTPS_UNIT = ".config/systemd/user/rc-https.service"
 ODD = """a b's "c" \\d $HOME %h #1"""  # what a shell, sed, XML or systemd would take apart
 
 
@@ -323,6 +324,23 @@ exec "{sys.executable}" "$@"
         self._run("install.sh")
         self.assertEqual(self._launcher_env()["RC_RESUME"], "fork")
 
+    def test_a_bind_address_of_two_lines_is_refused_for_https(self):
+        self._as_linux()
+        self._https_ready()
+        value = "10.0.0.5\nExecStartPre=/bin/false"
+        done = self._run("install.sh", "--https", RC_TLS_BIND=value)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("one line", done.stdout)
+        self.assertFalse((self.home / ".config/systemd/user/rc-https.service").exists())
+
+    def test_linux_refuses_a_port_of_the_https_service(self):
+        self._as_linux()
+        self._https_ready()
+        self._run("install.sh", "--https")
+        done = self._run("install.sh", RC_LAUNCHER_PORT="8788")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("HTTPS service", done.stdout)
+
     def test_a_rerun_on_linux_restarts_the_launcher(self):
         self._as_linux()
         self._run("install.sh")
@@ -492,6 +510,50 @@ exec "{sys.executable}" "$@"
         self.assertEqual(codes, [1, 1, 1])
         self.assertFalse((self.home / HTTPS_PLIST).exists())
         self.assertEqual(self.calls.read_text(), "")
+
+    def test_https_on_linux_is_a_unit_beside_the_launcher(self):
+        self._as_linux()
+        self._https_ready()
+        before = (self.home / UNIT).read_bytes()
+        done = self._run("install.sh", "--https", RC_TLS_BIND="127.0.0.1")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual((self.home / UNIT).read_bytes(), before)
+        rcgo = self.home / ".local/bin/rcgo"
+        self.assertEqual(rcgo.read_text(), "built\n")
+        unit = (self.home / HTTPS_UNIT).read_text()
+        self.assertIn(f'ExecStart="{rcgo}"', unit)
+        self.assertIn("KillMode=process", unit)  # a restart must leave tmux alone
+        own = {
+            "RC_LAUNCHER_PORT": "8789",
+            "RC_TLS_PORT": "8788",
+            "RC_TLS_BIND": "127.0.0.1",
+        }
+        self.assertEqual(self._unit_env(HTTPS_UNIT), self._launcher_env() | own)
+        calls = self.calls.read_text()
+        self.assertIn("systemctl --user restart rc-https.service", calls)
+        self.assertNotIn("rc-launcher", calls)
+        self._run("install.sh", "--https")  # a re-run keeps the address
+        self.assertEqual(self._unit_env(HTTPS_UNIT)["RC_TLS_BIND"], "127.0.0.1")
+        self.calls.write_text("")
+        self.assertEqual(self._run("uninstall.sh").returncode, 0)
+        self.assertFalse((self.home / HTTPS_UNIT).exists())
+        self.assertIn("disable --now rc-https.service", self.calls.read_text())
+
+    def test_https_on_linux_keeps_a_value_as_it_was_given(self):
+        self._as_linux()
+        self._https_ready()
+        self._run("install.sh", RC_PROJECTS_PARENT=ODD)
+        done = self._run("install.sh", "--https")
+        self.assertEqual(done.returncode, 0, done.stdout)
+        self.assertEqual(self._unit_env(HTTPS_UNIT)["RC_PROJECTS_PARENT"], ODD)
+
+    def test_https_on_linux_that_systemd_refuses_says_so(self):
+        self._as_linux()
+        self._https_ready()
+        self._stub("systemctl", '[ "$2" != restart ]\n')
+        done = self._run("install.sh", "--https")
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("did not start", done.stdout)
 
     def test_uninstall_removes_the_hook_even_with_no_session_left(self):
         self._stub("tmux", "exit 0\n")  # lists no sessions: grep finds nothing

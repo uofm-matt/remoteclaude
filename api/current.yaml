@@ -24,8 +24,10 @@ info:
       few the HTTP library writes itself (a 501, a 414, an unreadable request line) may lack
       the second. Connections are kept alive, uploads included, and a server about to close one
       says `Connection: close`. An idle one may be dropped after 60 seconds without saying so.
-    - No answer carries a CORS header. SameSite on the cookie is all that keeps other sites from
-      using the GETs that change things.
+    - No answer carries a CORS header. The GETs that change things (`/launch`, `/stop`,
+      `/create`, `/addroot`, `/settings`) answer 403 to the cookie alone, which a browser also
+      sends for a page on another port of this host. They take the token in the address, or the
+      cookie with an `X-RC-Page` header, which another origin cannot add.
     - A launch takes 3 seconds, or 7 when resuming fails first. Other requests are answered
       meanwhile, and it goes on if the client hangs up. While it runs the project already shows
       in `running`, and a second launch of it is `already`, even if the first then fails.

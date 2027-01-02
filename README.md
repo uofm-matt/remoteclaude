@@ -78,7 +78,8 @@ over the same subnet route. See [RUNBOOK.md](RUNBOOK.md).
 Other sessions and scripts can drive the launcher over the same HTTP routes the picker
 uses. Every route except `/version` needs the token (`?token=` or the cookie), and
 `/launch` and `/stop` return the picker page unless you add `json=1`. `proj` is the bare
-directory name under `~/projects`.
+directory name under `~/projects`. A script passes `?token=`, since the cookie alone does not
+open `/launch`, `/stop`, `/create`, `/addroot` or `/settings`.
 
 | Route | What it does |
 |---|---|
@@ -123,7 +124,7 @@ so the launcher only handles switching between projects.
 | `rc_state_hook.py` | Claude hook recording a remote session's turn state (working/waiting/idle) for desk-side awareness. |
 | `rc_status.py` / `rc_prompt.zsh` | Reader + opt-in zsh prompt tag showing when a remote turn is live in your current repo. |
 | `rc_guard.py` / `rc_guard.sh` | Opt-in desk-side launch guard (logic in Python, one shim for bash and zsh): wraps your `claude` so it offers attach / takeover / fresh instead of launching blind into a live phone session's thread. |
-| `rc_healthcheck.py` | Watchdog, every 30 min: the `claude auth status` login, free disk space (alerts under 5 GiB), and a `/version` GET for launcher liveness; notifies (desktop + optional ntfy) on any. |
+| `rc_healthcheck.py` | Watchdog, every 30 min: the `claude auth status` login, free disk space (alerts under 5 GiB), and a `/version` GET for launcher liveness; notifies (desktop + optional ntfy) on any. Once a day it also reads, over HTTPS, when the login of `rcgo login` ends, if there is one. |
 | `go/` | The same HTTP surface in Go, plus HTTPS with a private CA and the v1 API (`api/`). `./install.sh --https` runs it beside the launcher for the Android app. |
 | `install.sh` / `uninstall.sh` | Service setup and teardown; generates the token outside the repo, registers the state hook. |
 | `RUNBOOK.md` | Full setup, daily use, login recovery, and design notes. |

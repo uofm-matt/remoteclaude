@@ -77,7 +77,10 @@ class GitStateTest(unittest.TestCase):
         # git prints a branch name as raw bytes; strict decoding raised out of /status and
         # the page for every project. A stand-in git prints the bytes on every platform.
         fake = Path(self.tmp, "git")
-        fake.write_text("#!/bin/sh\nprintf '# branch.head \\377bad\\n'\n")
+        fake.write_text(
+            '#!/bin/sh\n[ "$1" != version ] || { echo git version 2.98.0; exit; }\n'
+            "printf '# branch.head \\377bad\\n'\n"
+        )
         fake.chmod(0o755)
         Path(self._proj("odd"), ".git").mkdir()
         rc_config.GIT = str(fake)
@@ -218,7 +221,10 @@ class SnapshotBranchTest(MockedToolsCase):
 
     def test_a_byte_that_is_no_text_in_gits_answer_does_not_stop_a_launch(self):
         git = Path(self.tmp, "git")
-        git.write_text("#!/bin/sh\nprintf 'caf\\351: refused' >&2; exit 1\n")
+        git.write_text(
+            '#!/bin/sh\n[ "$1" != version ] || { echo git version 2.98.0; exit; }\n'
+            "printf 'caf\\351: refused' >&2; exit 1\n"
+        )
         git.chmod(0o755)
         subprocess.run = RUN
         env(self, RC_SNAPSHOT="1")

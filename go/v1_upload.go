@@ -65,17 +65,7 @@ type uploadState struct {
 	totalAt time.Time
 }
 
-var uploadStates sync.Map // *Server -> *uploadState
-
-func (s *Server) uploads() *uploadState {
-	if v, ok := uploadStates.Load(s); ok {
-		return v.(*uploadState)
-	}
-	v, _ := uploadStates.LoadOrStore(s, &uploadState{
-		paths: map[string]*pathLock{}, stored: map[string]*list.Element{}, order: list.New(),
-	})
-	return v.(*uploadState)
-}
+func (s *Server) uploads() *uploadState { return s.st().upload }
 
 func (u *uploadState) acquire(key string) *pathLock {
 	u.mu.Lock()

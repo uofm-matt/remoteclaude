@@ -14,7 +14,8 @@ from jsonschema import Draft202012Validator
 
 from tests.contract.world import DEVICE_TOKEN, REPO, TOKEN, World
 
-COOKIE = {"Cookie": f"rc_token={TOKEN}"}
+# as our page sends it: an action takes more than the cookie
+COOKIE = {"Cookie": f"rc_token={TOKEN}", "X-RC-Page": "1"}
 METHODS = ("get", "head", "put", "delete", "post", "patch", "options")
 
 

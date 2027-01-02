@@ -6,6 +6,8 @@ front of it) rather than allowed to hold a page worker.
 """
 
 import contextlib
+import re
+import functools
 import os
 import subprocess
 import time
@@ -13,6 +15,77 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import rc_config as cfg
+
+
+# git runs in every project folder on a /status poll, outside any claude permission prompt,
+# so nothing that a repo's own config names may run then
+_NO_EXEC = (
+    ("core.fsmonitor", ""),
+    ("core.hooksPath", os.devnull),
+    ("commit.gpgSign", "false"),
+    ("submodule.recurse", "false"),
+)
+
+
+@functools.cache
+def _require_git(git: str) -> None:
+    """Raises unless git says it is 2.31 or newer: an older one reads no GIT_CONFIG_COUNT, so
+    it would run what it was told not to. A refusal is not cached."""
+    argv = [git, "version"]
+    got = subprocess.run(
+        argv, capture_output=True, text=True, errors="replace", timeout=_SNAP_WAIT
+    )
+    found = re.match(r"git version (\d+)\.(\d+)", got.stdout)
+    if got.returncode or not found or (int(found[1]), int(found[2])) < (2, 31):
+        said = "git 2.31 or newer is needed"
+        raise subprocess.CalledProcessError(got.returncode or 1, argv, "", said)
+
+
+def _own_names(path: str, timeout: float | None) -> tuple[list[str], list[str]]:
+    """The filters and hooks that path's own config defines, included files too. git runs
+    the filters to tell whether a file changed. The user's own (git-lfs as usually installed)
+    are left alone. Raises when git cannot say: what to switch off is then unknown."""
+    _require_git(cfg.GIT)  # here, because every git call in a project starts here
+    got = subprocess.run(
+        [cfg.GIT, "-C", path, "config", "--show-scope", "--name-only", "-z"]
+        + ["--get-regexp"]
+        + [r"^(filter\..*\.(clean|smudge|process)|hook\..*\.(command|event))$"],
+        # the C locale: in a UTF-8 one a name that is not UTF-8 does not match
+        env=os.environ | {"LC_ALL": "C"},
+        capture_output=True,
+        timeout=timeout,
+    )
+    if got.returncode not in (0, 1):  # 1 is "none"
+        said = got.stderr.decode(errors="replace")
+        raise subprocess.CalledProcessError(got.returncode, got.args, "", said)
+    out = got.stdout
+    # fsdecode: a name goes back to git byte for byte, or the override misses it
+    fields = os.fsdecode(out).split("\0")
+    names: dict[str, set[str]] = {"filter": set(), "hook": set()}
+    for scope, key in zip(fields[::2], fields[1::2], strict=False):
+        if scope in ("local", "worktree"):
+            section, rest = key.split(".", 1)
+            names[section].add(rest.rsplit(".", 1)[0])
+    return sorted(names["filter"]), sorted(names["hook"])
+
+
+def _quiet_env(filters: list[str], hooks: list[str]) -> dict[str, str]:
+    """The environment that overrides those settings. Not -c, which cannot carry a filter
+    name with a "=" in it."""
+    off = [*_NO_EXEC, *((f"hook.{name}.enabled", "false") for name in hooks)]
+    for name in filters:
+        off += [
+            (f"filter.{name}.{verb}", "") for verb in ("clean", "smudge", "process")
+        ]
+        off.append((f"filter.{name}.required", "false"))
+    # no transport at all: a partial clone fetches what status is missing, by running what
+    # its remote's settings name
+    env = os.environ | {"GIT_ALLOW_PROTOCOL": "none", "GIT_NO_LAZY_FETCH": "1"}
+    env["GIT_LITERAL_PATHSPECS"] = "0"  # or ":/" would name a file
+    env |= {"GIT_CONFIG_COUNT": str(len(off))}
+    for n, (key, value) in enumerate(off):
+        env |= {f"GIT_CONFIG_KEY_{n}": key, f"GIT_CONFIG_VALUE_{n}": value}
+    return env
 
 
 def _git(path: str, *args: str, **kw) -> subprocess.CompletedProcess:
@@ -23,6 +96,7 @@ def _git(path: str, *args: str, **kw) -> subprocess.CompletedProcess:
     refreshes the index under index.lock, and now that /status polls every repo it would
     race a desk `git add`/`commit` with "Unable to create index.lock"."""
     argv = [cfg.GIT, "--no-optional-locks", "-C", path, *args]
+    kw["env"] = _quiet_env(*_own_names(path, kw.get("timeout")))
     # errors=: a branch name or message that is not UTF-8 must not raise out of /status or
     # stop a launch
     return subprocess.run(argv, capture_output=True, text=True, errors="replace", **kw)
@@ -41,9 +115,14 @@ def _git_state(proj: str) -> dict | None:
         return None
     try:
         out = _git(
-            path, "status", "--porcelain=v2", "--branch", timeout=cfg.GIT_STATUS_TIMEOUT
+            path,
+            "status",
+            "--porcelain=v2",
+            "--branch",
+            "--ignore-submodules=dirty",  # looking inside one would run its config
+            timeout=cfg.GIT_STATUS_TIMEOUT,
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except (OSError, subprocess.SubprocessError):
         # git missing under the minimal launchd PATH, or a hung/slow repo (index.lock, slow
         # disk): drop the badge rather than block a page() worker forever. TimeoutExpired is
         # NOT an OSError, so it must be named explicitly.
@@ -80,6 +159,24 @@ def git_states(projs: list[str] | None = None) -> dict[str, dict]:
         return {p: s for p, s in zip(projs, ex.map(git_state, projs), strict=True) if s}
 
 
+def _filtered_or_nested(path: str) -> bool:
+    """Whether a snapshot of path would need a filter: its repo has one of its own, or a
+    submodule, where another config applies that is not looked into."""
+    if _own_names(path, _SNAP_WAIT)[0]:
+        return True
+    # the index, and the commit too: a submodule whose removal is staged is still looked at
+    return any(
+        entry.startswith("160000 ")
+        for listing in (
+            ("ls-files", "--stage", "-z", "--", ":/"),
+            ("ls-tree", "-r", "-z", "--full-tree", "HEAD"),
+        )
+        for entry in _git(path, *listing, check=True, timeout=_SNAP_WAIT).stdout.split(
+            "\0"
+        )
+    )
+
+
 def init(path: str) -> None:
     """`git init` for a new project, best-effort: without git the directory and its
     CLAUDE.md still stand and the session launches anyway."""
@@ -108,6 +205,12 @@ def snapshot(proj: str) -> str | None:
 
     try:
         git("rev-parse", "--is-inside-work-tree")
+        if _filtered_or_nested(path):
+            # unfiltered, a snapshot would store git-crypt's plaintext or LFS's bytes
+            cfg.log_event(
+                "snap", proj, "skipped: the repo has a submodule or a filter of its own"
+            )
+            return None
         if not (sha := git("stash", "create")):
             return None
         ref = f"refs/rc-snapshots/{proj}/{int(time.time())}"

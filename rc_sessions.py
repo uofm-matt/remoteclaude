@@ -84,9 +84,7 @@ def status_payload() -> dict:
 
 
 def page() -> bytes:
-    """status_payload() rendered as the launcher page, plus the two things only a page
-    load pays for: the project list (scanned once and shared with git_states) and the
-    per-repo branch/dirty badges."""
+    """status_payload() rendered as the launcher page."""
     live = status_payload()
     projs = live["projects"]
     return fill(
@@ -108,7 +106,7 @@ def page() -> bytes:
 
 def rc_name(proj: str) -> str:
     """The Remote Control session name the phone app shows — hostname-prefixed so a
-    session's Mac origin is visible in the app's own list (myhost/proj)."""
+    session's Mac origin is visible in the app's own list (host/proj)."""
     return f"{cfg.HOST}/{proj}"
 
 

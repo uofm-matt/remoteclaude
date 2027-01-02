@@ -1,8 +1,7 @@
 """tmux, spoken once — for the launcher and for the desk-side guard.
 
-Each had grown its own binary default, its own `has-session` call and its own `rc-{proj}`
-naming; two definitions of "is that session alive" drift apart quietly, and the `=name`
-exact-match form below is the kind of hard-won detail that has to be in exactly one place.
+Two definitions of "is that session alive" drift apart quietly, and the `=name` exact-match
+form below has to be in exactly one place.
 graceful_stop() is the one confirming close: the desk guard's takeover and the
 launcher's stop() (rc_sessions) both go through it, so a ✕ that reports "stopped" has
 looked.
@@ -91,8 +90,7 @@ def graceful_stop(sess: str, wait: float = 5.0) -> bool:
 
     Graceful first: Ctrl-C TWICE, close together — claude's TUI answers a single one with
     "Press Ctrl-C again to exit" and stays up (verified live on 2.1.260: one C-c, or two
-    4s apart, leave it running; two 0.4s apart exit it), so the single C-c this used to
-    send never closed anything and every stop fell through to the kill. A clean exit lets
+    4s apart, leave it running; two 0.4s apart exit it). A clean exit lets
     claude deregister from Anthropic's relay; an abrupt kill-session sends SIGHUP, which
     the relay can't tell apart from the Mac dropping off the network — so the app keeps
     showing the session "connected" until the relay's inactivity timeout (~10 min) evicts

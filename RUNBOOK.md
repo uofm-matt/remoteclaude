@@ -40,7 +40,7 @@ This is the whole Mac-side footprint. Take the network items to ops-notes.
 | Piece | What | State |
 |---|---|---|
 | `rc_launcher.py` + `com.matt.rc-launcher` LaunchAgent | always-on web server, one cheap process, binds `127.0.0.1:8787`, token-guarded | installed by `install.sh` |
-| `rc_healthcheck.py` + `com.matt.rc-healthcheck` LaunchAgent | health watchdog, every 30 min: `claude auth status` (login), free space (< 5 GiB alert), and a `/version` GET (launcher wedged/down); notifies on any | installed by `install.sh` |
+| `rc_healthcheck.py` + `com.matt.rc-healthcheck` LaunchAgent | health watchdog, every 30 min: `claude auth status` (login), free space (< 5 GiB alert), and a `/version` GET (launcher wedged/down), and once a day when the login of `rcgo login` ends; notifies on any | installed by `install.sh` |
 | `rcgo` (built from `go/`) + `com.matt.rc-https` LaunchAgent | the Go server, for the Android app over HTTPS on `8788`; same projects, sessions and share as the launcher. It opens plain `8789` too, on the Mac only | `./install.sh --https` |
 | `tmux` | holds each launched RC session | `brew install tmux` (was missing) |
 | `claude` binary | `~/.local/bin/claude` v2.1.258, logged in once via `/login` so the OAuth token is cached | present; confirm login |
@@ -118,13 +118,14 @@ install script prints the address for the phone. Open it there, then **Add to Ho
 token opens everything and then crosses your network in plain HTTP. A re-run keeps the setting;
 `RC_LAUNCHER_BIND= ./install.sh` takes the page off again.
 
-### HTTPS for the Android app (macOS)
+### HTTPS for the Android app
 
 ```sh
 ./install.sh --https
 ```
 
-It builds the Go server into `~/.local/bin/rcgo` and runs it beside the launcher, which keeps
+It needs the Go version `go/go.mod` names or newer. Ubuntu 24.04's packaged Go is too old to
+fetch it, so install Go from go.dev there. It builds the Go server into `~/.local/bin/rcgo` and runs it beside the launcher, which keeps
 running untouched on 8787. The first run stops and prints the `rcgo cert` command to make the
 certificate; run that, then this again. The app trusts the certificate only if its build had the
 CA (`android/README.md`). Pair a phone with Google (below), or with `~/.local/bin/rcgo token new <name>`, which prints a
@@ -137,9 +138,15 @@ after it was made, and the list says when.
   `launchctl kickstart -k gui/$(id -u)/com.matt.rc-https`.
 - It listens on every address. `RC_TLS_BIND=<address> ./install.sh --https` limits it to one, and a
   re-run keeps that.
-- launchd restarts it if it dies. The watchdog does not check it, so a hang shows up only as the
-  app's "can't reach" screen. Logs: `~/Library/Logs/rc-launcher/rc-https.log` and `.err`.
-- To stop using it: `launchctl bootout gui/$(id -u)/com.matt.rc-https`, delete its plist from
+- launchd or systemd restarts it if it dies. If this computer is signed in (`rcgo login`), the
+  watchdog asks it once a day after ten, and says so every half hour while there is no answer. At
+  other times a hang shows up only as the app's "can't reach" screen. Logs:
+  `~/Library/Logs/rc-launcher/rc-https.log` and `.err`.
+- On Linux it is the `rc-https.service` user unit: `systemctl --user restart rc-https.service`
+  restarts it, `journalctl --user -u rc-https` has its log, and live sessions stay through a
+  restart.
+- To stop using it on Linux: `systemctl --user disable --now rc-https.service` and delete it
+  from `~/.config/systemd/user`. On macOS: `launchctl bootout gui/$(id -u)/com.matt.rc-https`, delete its plist from
   `~/Library/LaunchAgents`. The app has nothing to talk to then. `./uninstall.sh` unloads it with
   the rest and leaves `~/.local/bin/rcgo`.
 
@@ -158,10 +165,45 @@ Google needs a project of type Personal with a Web client and an Android client 
 ```
 
 `--home` is where a phone may sign in. `--not-home` takes addresses out of it: the router, when it
-stands in for VPN devices, and any machine that is on the network but not in the house. Nothing in
-the file is a secret, and no restart is needed. The first sign-in from that address fixes the
+stands in for VPN devices, and any machine that is on the network but not in the house. No restart
+is needed. The first sign-in from that address fixes the
 account. Naming another address ends that: the old account can no longer sign a phone in, but phones
 it has signed in work until you revoke them (`rcgo token list`, `rcgo token revoke <id>`). Deleting `~/.config/rc-launcher/google.json` turns it off, and paired phones keep working.
+
+### Signing this computer in, for scripts and Claude sessions
+
+What runs on the computer can use the same API as the phone, with a login of its own:
+
+```sh
+~/.local/bin/rcgo login
+```
+
+It opens the browser, you pick the account, and `~/.config/rc-launcher/login-token` then holds a
+token for 90 days. Signing in again replaces it. The watchdog reminds you 30, 14, 7, 3, 2 and 1
+days before it ends, on the last day, and once a day after that. A 401 means the same: sign in
+again. Somebody has to be at the computer for it.
+
+It needs a third client in the same Google project, of the type Desktop app. Download its JSON file
+when you make it, because Google shows the secret only then. Add `--desktop <that file>` to the
+`rcgo google set` line above, with everything else that is on it, and delete the file afterwards.
+Later runs of that line keep it. The command asks `127.0.0.1`, so it cannot work with `RC_TLS_BIND`
+set to another address. A server from before 2026-12-26 does not know the entry and turns signing in
+off when it finds it, for phones too.
+
+A call then looks like this. `api/v1.yaml` has the others.
+
+```sh
+rcapi() { curl -sS --cacert ~/.config/rc-launcher/tls/ca.pem -H @<(printf 'Authorization: Bearer %s\n' "$(cat ~/.config/rc-launcher/login-token)") "https://127.0.0.1:8788/api/v1$1" "${@:2}"; }
+rcapi /status
+rcapi /launch --json '{"project":"myproject"}'
+rcapi /stop --json '{"project":"myproject","kind":"launcher"}'
+```
+
+That is for zsh and bash. The `<(...)` keeps the token out of the list of running programs.
+
+A launch of a project that is live already starts nothing and says `"changed":false`. A `model` goes
+beside `project`, as one of the ids in the status. Python needs `ssl.create_default_context(cafile=…)`
+and a build that knows TLS 1.3, which Apple's `/usr/bin/python3` does not.
 
 ### A lost phone
 
@@ -169,7 +211,8 @@ A token starts sessions, and a session can do what you can, so whoever has the p
 another way in.
 
 1. `~/.local/bin/rcgo token list`, then `~/.local/bin/rcgo token revoke <id>`. Revoke any other
-   token you do not know as well.
+   token you do not know as well, and the one called `rcgo login on …`: a session can read it, and
+   it works from anywhere. `rcgo login` makes a new one.
 2. Sign the phone out in your Google account.
 3. Close every session.
 4. Look for what you did not put there: `~/.ssh/authorized_keys`, `~/Library/LaunchAgents`,
@@ -295,9 +338,15 @@ persists them to `~/.config/rc-launcher/settings.json` (`RC_LAUNCHER_SETTINGS_FI
 
 Resume applies to `same-dir` spawn (the default); `RC_SPAWN=worktree`/`session` always
 launch fresh, since those modes are isolated by design. The liveness check and the
-desk/external ✕ use `ps`/`lsof` and are verified on macOS. On Linux they read
+desk/external ✕ use `ps`/`lsof` and are verified on macOS. A `claude -p` is a script's, not a
+session's: it is not badged, blocks no launch and is never closed. On Linux they read
 `/proc/<pid>/cwd` instead of `lsof`; `RealScanTest` runs that scan in CI, and the desk ✕ was
 checked once by hand in a container (2026-12-21). The external ✕ has not been tried there.
+
+`/status` runs `git status` in every project, and `RC_SNAPSHOT=1` writes a stash there. Neither
+runs what a repo's own config names (fsmonitor, hooks, filters). A repo with a filter of its
+own, as git-crypt sets up, gets no snapshot, because storing one unfiltered would keep the
+plaintext. A repo with a submodule gets none either. This needs git 2.31 or newer. An older one ignores the overrides, so the\nlauncher does not run it: no badges and no snapshots.
 
 Caveat: the launcher refuses to start a second session, but it cannot stop a desk claude
 you open by hand afterwards on a project the phone already holds. The opt-in desk-side
@@ -460,7 +509,7 @@ Change one, check the other two. The Android app left it on 2026-12-25 for v1's 
   off on the phone — ops-notes side. Test the LAN IP from the Mac itself first.
 - **`tmux: command not found` in the err log**: PATH in the plist; confirm
   `/opt/homebrew/bin/tmux` exists.
-- **Turn it off after the power week**: `./uninstall.sh`, and switch auto-login
+- **Turn it off when you no longer need it**: `./uninstall.sh`, and switch auto-login
   back off in System Settings.
 
 ## Remote re-login (if the claude.ai login lapses while you're away)

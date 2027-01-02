@@ -28,6 +28,7 @@ import rc_settings
 import rc_http
 import rc_launcher
 import rc_sessions
+import rc_tmux
 from pathlib import Path
 
 TOKEN = "test-token-0123456789"
@@ -105,7 +106,9 @@ def respond(cmd, desk_procs, responses):
     key = " ".join(map(str, cmd))
     if desk_procs and (answer := _desk_probe(cmd, desk_procs)):
         return answer
-    return next((r for pat, r in responses.items() if pat in key), proc())
+    new_git = proc(stdout="git version 2.98.0\n")
+    default = new_git if cmd[1:] == ["version"] else proc()
+    return next((r for pat, r in responses.items() if pat in key), default)
 
 
 def keep(tc, *targets):
@@ -184,13 +187,22 @@ class ServerCase(unittest.TestCase):
         rc_settings.SETTINGS_FILE = Path(self.share, "settings.json")
         rc_config.TOKEN = TOKEN
         rc_config.log_event = lambda *a: None  # keep test traffic out of the real log
+        # a request a broken guard lets through must make and launch nothing real
+        tmp = share_dir(self)
+        rc_config.PARENT = os.path.join(tmp, "projects")
+        os.mkdir(rc_config.PARENT)
+        rc_config.CLAUDE_JSON = os.path.join(tmp, "claude.json")
+        rc_config.CLAUDE_PROJECTS = Path(tmp, "claude-projects")
+        keep(self, (rc_tmux, "TMUX"))
+        rc_tmux.TMUX = os.path.join(tmp, "no-tmux")
         self.port = serve(self)
 
     def req(self, method, path, body=None, headers=None, cookie=True):
         """One request; returns (status, lowercased response headers, body bytes)."""
         h = dict(headers or {})
-        if cookie:
+        if cookie:  # as our page sends it
             h.setdefault("Cookie", f"rc_token={TOKEN}")
+            h.setdefault("X-RC-Page", "1")
         c = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
         c.request(method, path, body=body, headers=h)
         r = c.getresponse()

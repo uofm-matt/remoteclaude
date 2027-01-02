@@ -19,25 +19,11 @@ import (
 // v1 promises on top: a typed body, a status with one meaning, and launches and stops of one
 // project taking turns.
 
-// projLocks hands out one mutex per project, per server. v1 launch and stop hold it for the
-// whole call, so a second call waits for the first and then reports what it finds.
-type projLocks struct {
-	mu sync.Mutex
-	m  map[string]*sync.Mutex
-}
-
-var v1Locks sync.Map // *Server -> *projLocks
-
+// lockProject takes the project's own mutex. v1 launch and stop hold it for the whole call,
+// so a second call waits for the first and then reports what it finds.
 func (s *Server) lockProject(proj string) (unlock func()) {
-	v, _ := v1Locks.LoadOrStore(s, &projLocks{m: map[string]*sync.Mutex{}})
-	pl := v.(*projLocks)
-	pl.mu.Lock()
-	m := pl.m[proj]
-	if m == nil {
-		m = &sync.Mutex{}
-		pl.m[proj] = m
-	}
-	pl.mu.Unlock()
+	v, _ := s.st().locks.LoadOrStore(proj, &sync.Mutex{})
+	m := v.(*sync.Mutex)
 	m.Lock()
 	return m.Unlock
 }

@@ -273,7 +273,8 @@ func TestACheckpointThatIsNotMadeIsLogged(t *testing.T) {
 		if says == "did not finish" {
 			snapWait = 200 * time.Millisecond
 		}
-		_ = os.WriteFile(s.cfg.GitBin, []byte(script), 0o755)
+		told := "#!/bin/sh\n[ \"$1\" != version ] || { echo git version 2.98.0; exit; }\n"
+		_ = os.WriteFile(s.cfg.GitBin, []byte(strings.Replace(script, "#!/bin/sh\n", told, 1)), 0o755)
 		var ref string
 		out := printed(t, func() { ref = s.snapshot("p") })
 		if ref != "" || !strings.Contains(out, says) || (says == "") != (out == "") {

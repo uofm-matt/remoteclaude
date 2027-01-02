@@ -19,7 +19,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from rc_state import EVENT_STATE as STATE, STATE_DIR
+from rc_state import EVENT_STATE, STATE_DIR
 
 
 def main() -> None:
@@ -33,7 +33,7 @@ def main() -> None:
         return
 
     # an event the vocabulary lacks must crash, not paint "working"
-    state = STATE[event]
+    state = EVENT_STATE[event]
     if state is None or (
         event == "SessionStart" and payload.get("source") == "compact"
     ):
@@ -69,14 +69,7 @@ SCRIPT = "rc_state_hook.py"
 
 
 SETTINGS = os.path.expanduser("~/.claude/settings.json")
-EVENTS = (
-    "UserPromptSubmit",
-    "Notification",
-    "Stop",
-    "SubagentStop",
-    "SessionStart",
-    "SessionEnd",
-)
+EVENTS = (*EVENT_STATE, "SessionEnd")  # SessionEnd has no state: it removes the file
 
 
 def _is_ours(command: str) -> bool:
@@ -121,15 +114,13 @@ def _without_ours(entries: list[dict], keep: str = "") -> list[dict]:
 
 
 def install_hook(repo: str) -> str:
-    """Register the state hook on every RC event in settings.json, idempotently — the merge
-    install.sh used to embed, now here so uninstall's removal matches it by construction.
-    One that names another folder is from before the repo moved, and is replaced."""
+    """Register the state hook on every RC event in settings.json, idempotently. One that
+    names another folder is from before the repo moved, and is replaced."""
     cmd = hook_command(repo)
     p = Path(SETTINGS)
     text = p.read_text() if p.exists() else ""
-    d = (
-        json.loads(text) if text.strip() else {}
-    )  # 0-byte/whitespace is empty; bad JSON raises
+    # 0-byte/whitespace is empty; bad JSON raises
+    d = json.loads(text) if text.strip() else {}
     hooks = d.setdefault("hooks", {})
     added = False
     for ev in EVENTS:

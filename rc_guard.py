@@ -75,16 +75,13 @@ def _same_dir(a: str, b: str) -> bool:
 
 
 def live_sess(cwd: str, parent: str) -> str | None:
-    """The rc tmux session owning cwd's project, or None. Paths are compared in both
-    physical and logical form: a trailing slash on RC_PROJECTS_PARENT, a symlinked
-    parent, or a symlinked project dir would otherwise silently disable the guard.
-    `=name` is load-bearing too: a bare -t prefix-matches, so rc-alpha would match a
-    running rc-alpha-sub. A missing tmux means no rc session can exist."""
+    """The rc tmux session owning cwd's project, or None. A missing tmux means no rc
+    session can exist."""
     # getcwd() is physical; the shell's $PWD is logical. A project dir that is itself
     # a symlink (~/projects/foo -> elsewhere) only matches through the logical form,
     # and that is the name the launcher's rc-foo session carries. Parent is tried in
-    # both forms too (macOS /var -> /private/var). join(.., "") = trailing sep, '/'
-    # stays '/'.
+    # both forms too (macOS /var -> /private/var), or the guard would silently do
+    # nothing. join(.., "") = one trailing sep, whatever the setting has; '/' stays '/'.
     candidates = [os.path.realpath(cwd)]
     if (pwd := os.environ.get("PWD")) and _same_dir(pwd, cwd):
         candidates.insert(0, os.path.normpath(pwd))

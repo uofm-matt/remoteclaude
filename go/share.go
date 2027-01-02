@@ -59,7 +59,7 @@ func guardBody(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// rel is the /files remainder: decoded for the filesystem, still encoded for the page.
+// filesRel is the /files remainder: decoded for the filesystem, still encoded for the page.
 func filesRel(r *http.Request) (decoded, encoded string) {
 	return strings.TrimPrefix(r.URL.Path, "/files"), strings.TrimPrefix(r.URL.EscapedPath(), "/files")
 }
