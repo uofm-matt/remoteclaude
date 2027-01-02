@@ -13,6 +13,7 @@ import rc_config
 import rc_desk
 import rc_git
 import rc_page
+import rc_tmux
 
 from tests._harness import TOKEN, ServerCase, env, restore_globals
 
@@ -224,6 +225,18 @@ class ThePageSaysItIsThePage(unittest.TestCase):
         for path in ("launch", "stop", "create", "addroot", "settings"):
             self.assertIn(f"act('/{path}?", page)
             self.assertNotIn(f"fetch('/{path}", page)
+
+
+class ServerTestsStayInTempDirs(ServerCase):
+    def test_a_request_that_gets_through_reaches_nothing_real(self):
+        tmp = os.path.realpath(tempfile.gettempdir())
+        for path in (
+            rc_config.PARENT,
+            rc_config.CLAUDE_JSON,
+            rc_config.CLAUDE_PROJECTS,
+        ):
+            self.assertTrue(os.path.realpath(path).startswith(tmp), path)
+        self.assertFalse(os.path.exists(rc_tmux.TMUX), rc_tmux.TMUX)
 
 
 class ActionsFromAnotherOrigin(ServerCase):

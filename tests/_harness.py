@@ -28,6 +28,7 @@ import rc_settings
 import rc_http
 import rc_launcher
 import rc_sessions
+import rc_tmux
 from pathlib import Path
 
 TOKEN = "test-token-0123456789"
@@ -186,6 +187,14 @@ class ServerCase(unittest.TestCase):
         rc_settings.SETTINGS_FILE = Path(self.share, "settings.json")
         rc_config.TOKEN = TOKEN
         rc_config.log_event = lambda *a: None  # keep test traffic out of the real log
+        # a request a broken guard lets through must make and launch nothing real
+        tmp = share_dir(self)
+        rc_config.PARENT = os.path.join(tmp, "projects")
+        os.mkdir(rc_config.PARENT)
+        rc_config.CLAUDE_JSON = os.path.join(tmp, "claude.json")
+        rc_config.CLAUDE_PROJECTS = Path(tmp, "claude-projects")
+        keep(self, (rc_tmux, "TMUX"))
+        rc_tmux.TMUX = os.path.join(tmp, "no-tmux")
         self.port = serve(self)
 
     def req(self, method, path, body=None, headers=None, cookie=True):
