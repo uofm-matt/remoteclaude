@@ -237,6 +237,8 @@ function authBar(){
     b.textContent='Claude is logged out on the Mac \u2014 new sessions will fail. Run claude /login there.';b.classList.add('show');}
   else{a.className='auth warn';a.textContent='\u2026 login ?';b.classList.remove('show');}
 }
+// the server takes an action from the cookie only with this header
+const act=u=>fetch(u,{headers:{'X-RC-Page':'1'}});
 async function go(n){
   LASTPOLL='';
   if(Date.now()<noTap||STARTING.has(n))return;
@@ -246,7 +248,7 @@ async function go(n){
   STARTING.add(n);render();
   try{
     const mv=$('#modelsel').value;  // "" = the pinned default (Sonnet 5.6)
-    const r=await fetch('/launch?json=1&proj='+encodeURIComponent(n)+(mv?'&model='+mv:''));
+    const r=await act('/launch?json=1&proj='+encodeURIComponent(n)+(mv?'&model='+mv:''));
     const j=await r.json();
     STARTING.delete(n);
     if(j.status==='failed'||!j.status){render();toast('\u2717 '+n+': '+(j.reason||j.error||'failed to start'));return;}
@@ -267,7 +269,7 @@ async function stopSess(n,kind){
   toast('closing '+n+'\u2026');
   try{
     const q=kind==='desk'?'&desk=1':'';  // ext folds into plain /stop; only desk is explicit
-    const r=await fetch('/stop?json=1&proj='+encodeURIComponent(n)+q);
+    const r=await act('/stop?json=1&proj='+encodeURIComponent(n)+q);
     const j=await r.json();
     if(j.status==='failed'||!j.status){render();toast('\u2717 '+n+': '+(j.reason||j.error||'still running'));return;}
     if(kind==='desk')DESK.delete(n);else if(kind==='ext')EXT.delete(n);else RUNNING.delete(n);
@@ -283,7 +285,7 @@ async function createProj(n){
   const drop=()=>{const i=PROJECTS.indexOf(n);if(i>=0)PROJECTS.splice(i,1);};
   try{
     const mv=$('#modelsel').value;  // the same picker /launch uses; "" = the pin
-    const r=await fetch('/create?proj='+encodeURIComponent(n)+(mv?'&model='+encodeURIComponent(mv):''));
+    const r=await act('/create?proj='+encodeURIComponent(n)+(mv?'&model='+encodeURIComponent(mv):''));
     const j=await r.json();
     STARTING.delete(n);
     if(j.status!=='created'&&j.status!=='exists'){
@@ -326,7 +328,7 @@ $('#settingslink').onclick=e=>{e.preventDefault();
   const p=$('#settingsPanel');p.style.display=p.style.display==='none'?'block':'none';showVersions();};
 async function setToggle(name,on){
   LASTPOLL='';
-  try{const r=await fetch('/settings?name='+name+'&on='+(on?1:0));const j=await r.json();
+  try{const r=await act('/settings?name='+name+'&on='+(on?1:0));const j=await r.json();
     if(j.status!=='set'){toast('\u2717 '+(j.reason||j.status||'failed'));syncSettings();return;}
     SETTINGS[name]=on;toast('\u2713 '+name+' '+(on?'on':'off'));
   }catch(e){toast('failed');syncSettings();}finally{LASTPOLL='';}
@@ -352,7 +354,7 @@ $('#newbtn').onclick=()=>{
   createProj(n);};
 $('#addroot').onclick=async function(e){e.preventDefault();
   var p=(prompt('Add a project root (absolute path):')||'').trim();if(!p)return;toast('adding\u2026');
-  try{var r=await fetch('/addroot?path='+encodeURIComponent(p));var j=await r.json();
+  try{var r=await act('/addroot?path='+encodeURIComponent(p));var j=await r.json();
     if(j.status!=='added'&&j.status!=='exists'){toast('\u2717 '+(j.reason||j.status||'add failed'));return;}
     toast(j.status==='exists'?'already a root':'\u2713 added, reloading\u2026');setTimeout(function(){location.reload();},500);
   }catch(err){toast('add failed');}};

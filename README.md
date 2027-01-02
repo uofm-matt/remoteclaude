@@ -78,7 +78,8 @@ over the same subnet route. See [RUNBOOK.md](RUNBOOK.md).
 Other sessions and scripts can drive the launcher over the same HTTP routes the picker
 uses. Every route except `/version` needs the token (`?token=` or the cookie), and
 `/launch` and `/stop` return the picker page unless you add `json=1`. `proj` is the bare
-directory name under `~/projects`.
+directory name under `~/projects`. A script passes `?token=`, since the cookie alone does not
+open `/launch`, `/stop`, `/create`, `/addroot` or `/settings`.
 
 | Route | What it does |
 |---|---|

@@ -324,6 +324,15 @@ exec "{sys.executable}" "$@"
         self._run("install.sh")
         self.assertEqual(self._launcher_env()["RC_RESUME"], "fork")
 
+    def test_a_bind_address_of_two_lines_is_refused_for_https(self):
+        self._as_linux()
+        self._https_ready()
+        value = "10.0.0.5\nExecStartPre=/bin/false"
+        done = self._run("install.sh", "--https", RC_TLS_BIND=value)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("one line", done.stdout)
+        self.assertFalse((self.home / ".config/systemd/user/rc-https.service").exists())
+
     def test_linux_refuses_a_port_of_the_https_service(self):
         self._as_linux()
         self._https_ready()

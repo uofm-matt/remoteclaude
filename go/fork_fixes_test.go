@@ -86,28 +86,66 @@ func TestSnapshotRunsNoHookAndSkipsAFilteredRepo(t *testing.T) {
 	notRun(t, ran)
 }
 
-func TestActionsFromAnotherOriginAreRefused(t *testing.T) {
+func TestAnActionTakesMoreThanTheCookie(t *testing.T) {
 	s := &Server{cfg: &Config{Token: "t", SettingsFile: filepath.Join(t.TempDir(), "settings.json")}}
-	get := func(header, value string) int {
-		r := httptest.NewRequest(http.MethodGet, "http://localhost:8787/settings?name=nope", nil)
+	get := func(target, header string) int {
+		r := httptest.NewRequest(http.MethodGet, "http://localhost:8787"+target, nil)
 		r.AddCookie(&http.Cookie{Name: "rc_token", Value: "t"})
 		if header != "" {
-			r.Header.Set(header, value)
+			r.Header.Set(header, "1")
 		}
 		w := httptest.NewRecorder()
 		s.ServeHTTP(w, r)
 		return w.Code
 	}
-	for _, h := range [][2]string{{"Sec-Fetch-Site", "same-site"}, {"Sec-Fetch-Site", "cross-site"}, {"Origin", "http://localhost:3000"}} {
-		if code := get(h[0], h[1]); code != 403 {
-			t.Errorf("%v: %d", h, code)
+	for _, path := range []string{"/launch?proj=a", "/stop?proj=a", "/create?proj=a", "/addroot?path=/tmp", "/settings?name=fork"} {
+		for _, target := range []string{path, path + "&token=wrong"} {
+			if code := get(target, ""); code != 403 {
+				t.Errorf("%s: %d", target, code)
+			}
 		}
 	}
-	for _, h := range [][2]string{{"", ""}, {"Sec-Fetch-Site", "same-origin"}, {"Sec-Fetch-Site", "none"}, {"Origin", "http://localhost:8787"}} {
-		if code := get(h[0], h[1]); code != 200 {
-			t.Errorf("%v: %d", h, code)
-		}
+	if code := get("/settings?name=nope", "X-RC-Page"); code != 200 {
+		t.Errorf("our page: %d", code)
 	}
+	if code := get("/settings?name=nope&token=t", ""); code != 200 {
+		t.Errorf("a token in the address: %d", code)
+	}
+}
+
+func TestStatusAndSnapshotReachNoFurtherThanTheRepo(t *testing.T) {
+	t.Setenv("RC_SNAPSHOT", "1")
+	s, repo, ran := filteredRepo(t)
+	writeFile(t, filepath.Join(repo, ".git/config"), "[core]\n\trepositoryformatversion = 0\n[filter \"x\xff\"]\n\tclean = \"touch "+ran+"; cat\"\n[hook \"h\"]\n\tcommand = touch "+ran+"\n\tevent = reference-transaction\n")
+	writeFile(t, filepath.Join(repo, ".git/info/attributes"), "f filter=x\xff\n")
+	writeFile(t, filepath.Join(repo, "f"), "changed")
+	if s.gitState("repo") == nil {
+		t.Fatal("no badge")
+	}
+	notRun(t, ran)
+
+	s, repo, ran = filteredRepo(t)
+	gitIn(t, repo, "config", "hook.h.command", "touch "+ran)
+	gitIn(t, repo, "config", "hook.h.event", "reference-transaction")
+	writeFile(t, filepath.Join(repo, "f"), "changed")
+	if s.snapshot("repo") == "" {
+		t.Fatal("no snapshot")
+	}
+	notRun(t, ran)
+
+	gitIn(t, repo, "config", "--remove-section", "hook.h") // the setup below would run it
+	inner := filepath.Join(t.TempDir(), "inner")
+	gitIn(t, repo, "clone", "-q", repo, inner)
+	gitIn(t, repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", inner, "s")
+	gitIn(t, repo, "commit", "-q", "-m", "sub")
+	gitIn(t, filepath.Join(repo, "s"), "config", "filter.z.clean", "touch "+ran+"; cat")
+	writeFile(t, filepath.Join(repo, ".git/modules/s/info/attributes"), "f filter=z\n")
+	writeFile(t, filepath.Join(repo, "s", "f"), "a")
+	writeFile(t, filepath.Join(repo, "f"), "changed again")
+	if ref := s.snapshot("repo"); ref != "" {
+		t.Errorf("snapshot over a submodule's filter: %s", ref)
+	}
+	notRun(t, ran)
 }
 
 func TestPrintModeIsNoSession(t *testing.T) {
@@ -124,5 +162,83 @@ func TestPrintModeIsNoSession(t *testing.T) {
 		if got := isHeadless(command); got != want {
 			t.Errorf("%q: %v", command, got)
 		}
+	}
+}
+
+func TestGitIsNotRunWhenItsConfigCannotBeRead(t *testing.T) {
+	t.Setenv("RC_SNAPSHOT", "1")
+	s, repo, ran := filteredRepo(t)
+	gitIn(t, repo, "config", "filter.z.clean", "touch "+ran+"; cat")
+	writeFile(t, filepath.Join(repo, ".git/info/attributes"), "f filter=z\n")
+	writeFile(t, filepath.Join(repo, "f"), "changed")
+	shim := filepath.Join(t.TempDir(), "git")
+	writeFile(t, shim, "#!/bin/sh\ncase \"$*\" in *--show-scope*) exit 129;; esac\nexec "+s.cfg.GitBin+" \"$@\"\n")
+	if err := os.Chmod(shim, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s.cfg.GitBin = shim
+	if s.gitState("repo") != nil || s.snapshot("repo") != "" {
+		t.Error("git was run")
+	}
+	notRun(t, ran)
+}
+
+func TestTheLocalAPIFollowsNoRedirect(t *testing.T) {
+	w := newLoginWorld(t)
+	api, err := newLocalAPI(w.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := 0
+	elsewhere := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { asked++ }))
+	defer elsewhere.Close()
+	redirects := httptest.NewServer(http.RedirectHandler(elsewhere.URL, http.StatusTemporaryRedirect))
+	defer redirects.Close()
+	api.address = redirects.URL
+	if _, err := api.pairing("POST", "rcd_x", map[string]string{"id_token": "secret"}, nil); err == nil {
+		t.Error("no error")
+	}
+	if asked != 0 {
+		t.Error("the redirect was followed")
+	}
+}
+
+func TestGitThatIgnoresTheOverridesIsNotRun(t *testing.T) {
+	t.Setenv("RC_SNAPSHOT", "1")
+	s, repo, ran := filteredRepo(t)
+	gitIn(t, repo, "config", "filter.z.clean", "touch "+ran+"; cat")
+	writeFile(t, filepath.Join(repo, ".git/info/attributes"), "f filter=z\n")
+	writeFile(t, filepath.Join(repo, "f"), "changed")
+	shim := filepath.Join(t.TempDir(), "git")
+	writeFile(t, shim, "#!/bin/sh\ncase \"$1\" in version) echo git version 2.30.2; exit;; esac\nunset GIT_CONFIG_COUNT\nexec "+s.cfg.GitBin+" \"$@\"\n")
+	if err := os.Chmod(shim, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	s.cfg.GitBin = shim
+	if s.gitState("repo") != nil || s.snapshot("repo") != "" {
+		t.Error("git was run")
+	}
+	notRun(t, ran)
+}
+
+func TestASubmoduleCountsHoweverItIsListed(t *testing.T) {
+	t.Setenv("RC_SNAPSHOT", "1")
+	for _, how := range []string{"literal pathspecs", "removal staged"} {
+		t.Run(how, func(t *testing.T) {
+			s, repo, _ := filteredRepo(t)
+			inner := filepath.Join(t.TempDir(), "inner")
+			gitIn(t, repo, "clone", "-q", repo, inner)
+			gitIn(t, repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", inner, "s")
+			gitIn(t, repo, "commit", "-q", "-m", "sub")
+			writeFile(t, filepath.Join(repo, "f"), "changed")
+			if how == "removal staged" {
+				gitIn(t, repo, "rm", "-q", "--cached", "s")
+			} else {
+				t.Setenv("GIT_LITERAL_PATHSPECS", "1")
+			}
+			if ref := s.snapshot("repo"); ref != "" {
+				t.Errorf("snapshot: %s", ref)
+			}
+		})
 	}
 }

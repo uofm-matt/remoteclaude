@@ -130,7 +130,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.send(w, r, http.StatusNotFound, []byte("not found"), sendOpts{closeConn: r.ContentLength != 0})
 		return
 	}
-	if !s.authed(r, q) || actions[r.URL.Path] && !ownOrigin(r) {
+	acts := r.Method == http.MethodGet && actions[r.URL.Path]
+	if !s.authed(r, q) || acts && r.Header.Get("X-RC-Page") == "" && !s.tokenInAddress(q) {
 		s.send(w, r, 403, []byte("forbidden"), sendOpts{closeConn: r.Method == http.MethodPut})
 		return
 	}
@@ -148,23 +149,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// the routes that change something, all reached by GET
+// The routes that change something, all reached by GET. The cookie alone does not open them: a
+// browser sends it for a page on another port of this host too. Our page adds a header, which
+// another origin cannot do without a permission this server never gives.
 var actions = map[string]bool{"/launch": true, "/stop": true, "/create": true, "/addroot": true, "/settings": true}
-
-// ownOrigin is false when a browser says that a page of another origin asked. SameSite=Strict
-// lets one on another port of the same host send the cookie. A client that sends neither header
-// (curl) has no cookie of the user's to misuse.
-func ownOrigin(r *http.Request) bool {
-	if site := r.Header.Get("Sec-Fetch-Site"); site != "" {
-		return site == "same-origin" || site == "none"
-	}
-	origin := r.Header.Get("Origin")
-	if origin == "" {
-		return true
-	}
-	u, err := url.Parse(origin)
-	return err == nil && u.Host == r.Host
-}
 
 func isFiles(path string) bool { return path == "/files" || strings.HasPrefix(path, "/files/") }
 
@@ -211,13 +199,17 @@ func (s *Server) routeHead(w http.ResponseWriter, r *http.Request, q url.Values)
 	s.headUpload(w, r)
 }
 
+func (s *Server) tokenInAddress(q url.Values) bool {
+	return s.cfg.Token != "" && subtle.ConstantTimeCompare([]byte(q.Get("token")), []byte(s.cfg.Token)) == 1
+}
+
 // authed: the token in ?token= or in an rc_token cookie, compared in constant time.
 func (s *Server) authed(r *http.Request, q url.Values) bool {
 	if s.cfg.Token == "" {
 		return false
 	}
 	want := []byte(s.cfg.Token)
-	if subtle.ConstantTimeCompare([]byte(q.Get("token")), want) == 1 {
+	if s.tokenInAddress(q) {
 		return true
 	}
 	// Only the first Cookie header line is read, like the Python server.

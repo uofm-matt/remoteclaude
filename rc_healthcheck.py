@@ -108,6 +108,13 @@ def check_launcher() -> str:
     return ""
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Our server sends none, and one followed would carry the login token away."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def login_days_left(token: str, now: datetime) -> int:
     """Calendar days until this token ends, -1 when it has. An error means the HTTPS server
     gave no usable answer."""
@@ -119,7 +126,9 @@ def login_days_left(token: str, now: datetime) -> int:
         headers={"Authorization": f"Bearer {token}"},
     )
     opener = urllib.request.build_opener(
-        urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=trusted)
+        urllib.request.ProxyHandler({}),
+        urllib.request.HTTPSHandler(context=trusted),
+        _NoRedirect(),
     )
     try:
         with opener.open(ask, timeout=20) as r:

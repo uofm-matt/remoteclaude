@@ -109,8 +109,9 @@ if [ "${1:-}" = "--https" ]; then
   # without a certificate the server runs on plain HTTP only, and with a bad one not at all
   openssl x509 -noout -checkend 0 -in "$TLS/server.pem" >/dev/null 2>&1 || { echo "!! no valid certificate: run '$RCGO cert <lan-ip> <name>.local', then this again"; exit 1; }
   TLS_BIND="$(keep RC_TLS_BIND RC_TLS_BIND https "")"
+  case "$TLS_BIND" in *$'\n'*) echo "!! RC_TLS_BIND has to be one line"; exit 1 ;; esac
   if [ "$OS" = Linux ]; then
-    # the launcher's own lines, then what differs: of two Environment= for a name the last wins
+    # the launcher's own lines but its port, then what differs
     { printf '[Unit]\nDescription=Remote Control launcher, HTTPS server\n[Service]\n'
       printf 'ExecStart=%s\n' "$(exec_start "$RCGO")"
       grep -E '^(WorkingDirectory|Environment)=' "$LAUNCHER" | grep -vE '^Environment="?RC_LAUNCHER_PORT='

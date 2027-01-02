@@ -346,7 +346,7 @@ checked once by hand in a container (2026-12-21). The external ✕ has not been 
 `/status` runs `git status` in every project, and `RC_SNAPSHOT=1` writes a stash there. Neither
 runs what a repo's own config names (fsmonitor, hooks, filters). A repo with a filter of its
 own, as git-crypt sets up, gets no snapshot, because storing one unfiltered would keep the
-plaintext.
+plaintext. A repo with a submodule gets none either. This needs git 2.31 or newer. An older one ignores the overrides, so the\nlauncher does not run it: no badges and no snapshots.
 
 Caveat: the launcher refuses to start a second session, but it cannot stop a desk claude
 you open by hand afterwards on a project the phone already holds. The opt-in desk-side

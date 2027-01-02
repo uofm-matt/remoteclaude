@@ -13,6 +13,8 @@ import sys
 import tempfile
 import time
 import unittest
+import threading
+import http.server
 import urllib.error
 from contextlib import redirect_stdout
 from datetime import UTC, datetime, timedelta
@@ -588,7 +590,8 @@ class HealthcheckTest(unittest.TestCase):
             self.assertEqual(cafile, str(config / "tls" / "ca.pem"))
             return ours
 
-        def opener(proxy, https):
+        def opener(proxy, https, *more):
+            self.handlers = more
             self.assertEqual(proxy.proxies, {})
             self.assertIs(https._context, ours)
             return SimpleNamespace(open=ask)
@@ -612,6 +615,29 @@ class HealthcheckTest(unittest.TestCase):
     def _ends(self, day, hour=0):
         ends = (self.TEN + timedelta(days=day)).replace(hour=hour).astimezone(UTC)
         return json.dumps({"token_expires_at": f"{ends:%Y-%m-%dT%H:%M:%SZ}"}).encode()
+
+    def test_the_login_token_follows_no_redirect(self):
+        real = rc_healthcheck.urllib.request.build_opener
+        self._said(self._ends(30))
+        elsewhere = []
+
+        class Redirects(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                elsewhere.append(self.path)
+                self.send_response(302 if self.path == "/" else 200)
+                self.send_header("Location", "/there")
+                self.end_headers()
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Redirects)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        with self.assertRaises(urllib.error.HTTPError):
+            real(*self.handlers).open(f"http://127.0.0.1:{server.server_port}/")
+        self.assertEqual(elsewhere, ["/"])
 
     def test_the_login_of_this_computer_is_mentioned_before_it_ends(self):
         days = [n for n in range(1, 91) if self._said(self._ends(n))]

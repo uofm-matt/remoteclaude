@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -24,7 +25,11 @@ type gitInfo struct {
 func (s *Server) git(ctx context.Context, path string, args ...string) (string, error) {
 	argv := append([]string{"--no-optional-locks", "-C", path}, args...)
 	cmd := exec.CommandContext(ctx, s.cfg.GitBin, argv...)
-	cmd.Env = quietEnv(s.ownFilters(ctx, path))
+	filters, hooks, err := s.ownNames(ctx, path)
+	if err != nil {
+		return "", err
+	}
+	cmd.Env = quietEnv(filters, hooks)
 	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()
 	return string(out), err
@@ -39,42 +44,110 @@ var noExec = [][2]string{
 	{"submodule.recurse", "false"},
 }
 
-// ownFilters are the filters that path's own config defines, included files too. git runs
-// them to tell whether a file changed. The user's own (git-lfs as usually installed) are left
-// alone.
-func (s *Server) ownFilters(ctx context.Context, path string) []string {
-	cmd := exec.CommandContext(ctx, s.cfg.GitBin, "-C", path, "config", "--show-scope", "--name-only", "-z",
-		"--get-regexp", `^filter\..*\.(clean|smudge|process)$`)
+var goodGit sync.Map // the binaries that are new enough
+
+var gitVersion = regexp.MustCompile(`^git version (\d+)\.(\d+)`)
+
+// requireGit fails unless git says it is 2.31 or newer: an older one reads no GIT_CONFIG_COUNT,
+// so it would run what it was told not to.
+func (s *Server) requireGit(ctx context.Context) error {
+	if _, ok := goodGit.Load(s.cfg.GitBin); ok {
+		return nil
+	}
+	cmd := exec.CommandContext(ctx, s.cfg.GitBin, "version")
 	cmd.WaitDelay = time.Second
-	out, _ := cmd.Output() // exit 1 is "none"
-	var names []string
+	out, err := cmd.Output()
+	if err != nil {
+		return err
+	}
+	var major, minor int
+	if found := gitVersion.FindStringSubmatch(string(out)); found != nil {
+		major, _ = strconv.Atoi(found[1])
+		minor, _ = strconv.Atoi(found[2])
+	}
+	if major < 2 || major == 2 && minor < 31 {
+		return errors.New("git 2.31 or newer is needed")
+	}
+	goodGit.Store(s.cfg.GitBin, true)
+	return nil
+}
+
+// ownNames are the filters and hooks that path's own config defines, included files too. git
+// runs the filters to tell whether a file changed. The user's own (git-lfs as usually
+// installed) are left alone. An error when git cannot say: what to switch off is then unknown.
+func (s *Server) ownNames(ctx context.Context, path string) (filters, hooks []string, err error) {
+	if err := s.requireGit(ctx); err != nil { // here, because every git call in a project starts here
+		return nil, nil, err
+	}
+	cmd := exec.CommandContext(ctx, s.cfg.GitBin, "-C", path, "config", "--show-scope", "--name-only", "-z",
+		"--get-regexp", `^(filter\..*\.(clean|smudge|process)|hook\..*\.(command|event))$`)
+	cmd.WaitDelay = time.Second
+	cmd.Env = append(os.Environ(), "LC_ALL=C") // in a UTF-8 locale a name that is not UTF-8 does not match
+	out, err := cmd.Output()
+	var exit *exec.ExitError
+	if err != nil && (!errors.As(err, &exit) || exit.ExitCode() != 1) { // 1 is "none"
+		return nil, nil, err
+	}
 	fields := strings.Split(string(out), "\x00")
 	for i := 0; i+1 < len(fields); i += 2 {
-		scope, key := fields[i], strings.TrimPrefix(fields[i+1], "filter.")
-		if scope == "local" || scope == "worktree" {
-			names = append(names, key[:strings.LastIndex(key, ".")])
+		if scope := fields[i]; scope != "local" && scope != "worktree" {
+			continue
+		}
+		section, rest, _ := strings.Cut(fields[i+1], ".")
+		name := rest[:strings.LastIndex(rest, ".")]
+		if section == "filter" {
+			filters = append(filters, name)
+		} else {
+			hooks = append(hooks, name)
 		}
 	}
-	slices.Sort(names)
-	return slices.Compact(names)
+	slices.Sort(filters)
+	slices.Sort(hooks)
+	return slices.Compact(filters), slices.Compact(hooks), nil
 }
 
 // quietEnv is the environment that overrides those settings. Not -c, which cannot carry a
 // filter name with a "=" in it.
-func quietEnv(filters []string) []string {
+func quietEnv(filters, hooks []string) []string {
 	off := slices.Clone(noExec)
+	for _, name := range hooks {
+		off = append(off, [2]string{"hook." + name + ".enabled", "false"})
+	}
 	for _, name := range filters {
 		for _, verb := range []string{"clean", "smudge", "process"} {
 			off = append(off, [2]string{"filter." + name + "." + verb, ""})
 		}
 		off = append(off, [2]string{"filter." + name + ".required", "false"})
 	}
-	env := append(os.Environ(), "GIT_CONFIG_COUNT="+strconv.Itoa(len(off)))
+	// no transport at all: a partial clone fetches what status is missing, by running what
+	// its remote's settings name
+	env := append(os.Environ(), "GIT_ALLOW_PROTOCOL=none", "GIT_NO_LAZY_FETCH=1",
+		"GIT_LITERAL_PATHSPECS=0", // or ":/" would name a file
+		"GIT_CONFIG_COUNT="+strconv.Itoa(len(off)))
 	for i, kv := range off {
 		n := strconv.Itoa(i)
 		env = append(env, "GIT_CONFIG_KEY_"+n+"="+kv[0], "GIT_CONFIG_VALUE_"+n+"="+kv[1])
 	}
 	return env
+}
+
+// filteredOrNested is whether a snapshot of path would need a filter: its repo has one of its
+// own, or a submodule, where another config applies that is not looked into.
+func (s *Server) filteredOrNested(ctx context.Context, path string) (bool, error) {
+	if filters, _, err := s.ownNames(ctx, path); err != nil || len(filters) > 0 {
+		return len(filters) > 0, err
+	}
+	// the index, and the commit too: a submodule whose removal is staged is still looked at
+	for _, listing := range [][]string{{"ls-files", "--stage", "-z", "--", ":/"}, {"ls-tree", "-r", "-z", "--full-tree", "HEAD"}} {
+		entries, err := s.git(ctx, path, listing...)
+		if err != nil {
+			return false, err
+		}
+		if slices.ContainsFunc(strings.Split(entries, "\x00"), func(entry string) bool { return strings.HasPrefix(entry, "160000 ") }) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func hasGitDir(path string) bool {
@@ -179,9 +252,11 @@ func (s *Server) snapshot(proj string) string {
 		}
 		return failed(out, err)
 	}
-	if len(s.ownFilters(ctx, path)) > 0 {
+	if filtered, err := s.filteredOrNested(ctx, path); err != nil {
+		return failed("", err)
+	} else if filtered {
 		// unfiltered, a snapshot would store git-crypt's plaintext or LFS's bytes
-		logEvent("snap", proj, "skipped: the repo's config has its own filter")
+		logEvent("snap", proj, "skipped: the repo has a submodule or a filter of its own")
 		return ""
 	}
 	sha, err := s.git(ctx, path, "stash", "create")

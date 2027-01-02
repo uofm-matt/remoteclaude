@@ -171,13 +171,8 @@ func (l login) askGoogle(g googleFile, nonce string) (string, error) {
 func (l login) redeem(g googleFile, code, verifier, back string) (string, error) {
 	form := url.Values{"grant_type": {"authorization_code"}, "client_id": {g.Desktop}, "client_secret": {g.DesktopSecret},
 		"code": {code}, "code_verifier": {verifier}, "redirect_uri": {back}}
-	r, err := http.NewRequest("POST", l.exchange, strings.NewReader(form.Encode()))
-	if err != nil {
-		return "", err
-	}
-	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	client := &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, err := client.Do(r)
+	client := &http.Client{Timeout: 15 * time.Second, CheckRedirect: noRedirect}
+	resp, err := client.PostForm(l.exchange, form)
 	if err != nil {
 		return "", err
 	}
@@ -192,6 +187,8 @@ func (l login) redeem(g googleFile, code, verifier, back string) (string, error)
 	}
 	return a.IDToken, nil
 }
+
+func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 // localAPI talks to the server on this computer, and to nobody without our certificate.
 type localAPI struct {
@@ -213,7 +210,8 @@ func newLocalAPI(cfg *Config) (a localAPI, err error) {
 	return localAPI{
 		fmt.Sprintf("https://127.0.0.1:%d%s", cfg.TLSPort, v1Prefix),
 		// a Transport of its own has no proxy
-		&http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: trusted, MinVersion: tls.VersionTLS13}}},
+		// our server sends no redirect, and one followed would carry the ID token away
+		&http.Client{Timeout: 30 * time.Second, CheckRedirect: noRedirect, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: trusted, MinVersion: tls.VersionTLS13}}},
 	}, nil
 }
 
