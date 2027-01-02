@@ -35,7 +35,7 @@ case "$OS" in
     ;;
   Linux)
     U="$HOME/.config/systemd/user"
-    for name in rc-launcher.service rc-healthcheck.timer; do
+    for name in rc-launcher.service rc-https.service rc-healthcheck.timer; do
       [ -f "$U/$name" ] || continue
       # one that did not stop keeps its file, which is how the next run knows of it
       if systemctl --user disable --now "$name"; then delete "$U/$name"

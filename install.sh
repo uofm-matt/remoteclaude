@@ -12,7 +12,7 @@ TOKEN_FILE="$HOME/.config/rc-launcher/token"
 usage() {
   echo "usage: ./install.sh            install or update the launcher; settings are RC_* variables, see RUNBOOK.md"
   echo "       ./install.sh --reload   restart it, to pick up edited rc_*.py"
-  echo "       ./install.sh --https    build the Go server and run it beside the launcher (macOS)"
+  echo "       ./install.sh --https    build the Go server and run it beside the launcher"
 }
 [ $# -le 1 ] || { usage >&2; exit 2; }
 case "${1:-}" in
@@ -74,6 +74,10 @@ load_agent() {  # load_agent LABEL PLIST
   return 1
 }
 
+# systemd: one word of a unit file in quotes, with what it would expand escaped
+q() { printf '"%s"' "$(printf '%s' "$1" | sed -e 's/[\\"]/\\&/g' -e 's/%/%%/g')"; }
+exec_start() { q "$1" | sed 's/\$/$$/g'; }  # only there a $ names a variable
+
 # --reload: pick up edited rc_*.py by restarting ONLY the launcher service — no bootout/
 # bootstrap, no plist/unit rewrite. Confirm the new code is live via the unauthenticated
 # /version (its stamp is a hash of the rc_*.py, so it advances when the source does).
@@ -91,17 +95,39 @@ fi
 # is not touched. It starts from a copy of the launcher's installed settings, so run this again
 # after changing those, and after a change to go/.
 if [ "${1:-}" = "--https" ]; then
-  # shortcut: launchd only, add a systemd unit when a Linux host needs it
-  [ "$OS" = Darwin ] || { echo "!! --https is macOS only so far"; exit 1; }
-  AGENTS="$HOME/Library/LaunchAgents"; RCGO="$HOME/.local/bin/rcgo"; TLS="$HOME/.config/rc-launcher/tls"
-  [ -f "$AGENTS/com.matt.rc-launcher.plist" ] || { echo "!! run ./install.sh first"; exit 1; }
+  case "$OS" in
+    Darwin) AGENTS="$HOME/Library/LaunchAgents"; LAUNCHER="$AGENTS/com.matt.rc-launcher.plist" ;;
+    Linux)  UNITS="$HOME/.config/systemd/user"; LAUNCHER="$UNITS/rc-launcher.service" ;;
+    *) echo "!! unsupported OS for --https: $OS"; exit 1 ;;
+  esac
+  RCGO="$HOME/.local/bin/rcgo"; TLS="$HOME/.config/rc-launcher/tls"
+  [ -f "$LAUNCHER" ] || { echo "!! run ./install.sh first"; exit 1; }
   case "$(installed RC_LAUNCHER_PORT)" in 8788|8789) echo "!! the launcher is on a port this service needs (8788, 8789)"; exit 1 ;; esac
   mkdir -p "$(dirname "$RCGO")"
   go -C "$REPO/go" build -trimpath -o "$RCGO.new" . || { echo "!! go build failed; nothing changed"; exit 1; }
   mv "$RCGO.new" "$RCGO"
   # without a certificate the server runs on plain HTTP only, and with a bad one not at all
   openssl x509 -noout -checkend 0 -in "$TLS/server.pem" >/dev/null 2>&1 || { echo "!! no valid certificate: run '$RCGO cert <lan-ip> <name>.local', then this again"; exit 1; }
-  "$PY" - "$AGENTS" "$RCGO" "$(keep RC_TLS_BIND RC_TLS_BIND https "")" <<'EOF'
+  TLS_BIND="$(keep RC_TLS_BIND RC_TLS_BIND https "")"
+  if [ "$OS" = Linux ]; then
+    # the launcher's own lines, then what differs: of two Environment= for a name the last wins
+    { printf '[Unit]\nDescription=Remote Control launcher, HTTPS server\n[Service]\n'
+      printf 'ExecStart=%s\n' "$(exec_start "$RCGO")"
+      grep -E '^(WorkingDirectory|Environment)=' "$LAUNCHER" | grep -vE '^Environment="?RC_LAUNCHER_PORT='
+      # the server always opens a plain port too, and the launcher has 8787
+      printf 'Environment="RC_LAUNCHER_PORT=8789"\nEnvironment="RC_TLS_PORT=8788"\n'
+      [ -z "$TLS_BIND" ] || printf 'Environment=%s\n' "$(q "RC_TLS_BIND=$TLS_BIND")"
+      printf 'Restart=always\nRestartSec=10\n'
+      printf '# a restart must not take the tmux server, and every live RC session, down with it\n'
+      printf 'KillMode=process\n[Install]\nWantedBy=default.target\n'
+    } > "$UNITS/rc-https.service"
+    { systemctl --user daemon-reload && systemctl --user enable rc-https.service \
+        && systemctl --user restart rc-https.service; } || { echo "!! systemd did not start rc-https.service"; exit 1; }
+    loginctl enable-linger "$(id -un)" 2>/dev/null || echo "    sudo loginctl enable-linger $(id -un)   (or it stops when you log out)"
+    echo "==> loaded; curl --cacert $TLS/ca.pem https://127.0.0.1:8788/version to confirm it answers"
+    exit 0
+  fi
+  "$PY" - "$AGENTS" "$RCGO" "$TLS_BIND" <<'EOF'
 import plistlib
 import sys
 from pathlib import Path
@@ -139,7 +165,7 @@ case "$BIND" in *:*) echo "!! RC_LAUNCHER_BIND is $BIND, and the launcher listen
 case "$BIND$PROJECTS_PARENT$SHARE_DIR$RESUME$SPAWN$PROJECT_GROUPS$ROOTS$ROOT_PARENTS$SNAPSHOT$CLAUDE_BIN$TMUX_BIN$NOTIFY_URL$MODEL" in
   *$'\n'*) echo "!! every RC_* setting has to be one line"; exit 1 ;;  # the rest would be lines of the unit file
 esac
-if [ -f "$HOME/Library/LaunchAgents/com.matt.rc-https.plist" ]; then
+if [ -f "$HOME/Library/LaunchAgents/com.matt.rc-https.plist" ] || [ -f "$HOME/.config/systemd/user/rc-https.service" ]; then
   case "$PORT" in 8788|8789) echo "!! RC_LAUNCHER_PORT is a port of the HTTPS service (8788, 8789)"; exit 1 ;; esac
 fi
 if [ -z "$TMUX_BIN" ]; then
@@ -244,10 +270,6 @@ EOF
   load_agent "$L" "$PLIST" || exit 1
   load_agent "$H" "$HC" || exit 1
 }
-
-# systemd: one word of a unit file in quotes, with what it would expand escaped
-q() { printf '"%s"' "$(printf '%s' "$1" | sed -e 's/[\\"]/\\&/g' -e 's/%/%%/g')"; }
-exec_start() { q "$1" | sed 's/\$/$$/g'; }  # only there a $ names a variable
 
 install_systemd() {
   local U="$HOME/.config/systemd/user"

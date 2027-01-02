@@ -118,13 +118,14 @@ install script prints the address for the phone. Open it there, then **Add to Ho
 token opens everything and then crosses your network in plain HTTP. A re-run keeps the setting;
 `RC_LAUNCHER_BIND= ./install.sh` takes the page off again.
 
-### HTTPS for the Android app (macOS)
+### HTTPS for the Android app
 
 ```sh
 ./install.sh --https
 ```
 
-It builds the Go server into `~/.local/bin/rcgo` and runs it beside the launcher, which keeps
+It needs the Go version `go/go.mod` names or newer. Ubuntu 24.04's packaged Go is too old to
+fetch it, so install Go from go.dev there. It builds the Go server into `~/.local/bin/rcgo` and runs it beside the launcher, which keeps
 running untouched on 8787. The first run stops and prints the `rcgo cert` command to make the
 certificate; run that, then this again. The app trusts the certificate only if its build had the
 CA (`android/README.md`). Pair a phone with Google (below), or with `~/.local/bin/rcgo token new <name>`, which prints a
@@ -139,7 +140,11 @@ after it was made, and the list says when.
   re-run keeps that.
 - launchd restarts it if it dies. The watchdog does not check it, so a hang shows up only as the
   app's "can't reach" screen. Logs: `~/Library/Logs/rc-launcher/rc-https.log` and `.err`.
-- To stop using it: `launchctl bootout gui/$(id -u)/com.matt.rc-https`, delete its plist from
+- On Linux it is the `rc-https.service` user unit: `systemctl --user restart rc-https.service`
+  restarts it, `journalctl --user -u rc-https` has its log, and live sessions stay through a
+  restart.
+- To stop using it on Linux: `systemctl --user disable --now rc-https.service` and delete it
+  from `~/.config/systemd/user`. On macOS: `launchctl bootout gui/$(id -u)/com.matt.rc-https`, delete its plist from
   `~/Library/LaunchAgents`. The app has nothing to talk to then. `./uninstall.sh` unloads it with
   the rest and leaves `~/.local/bin/rcgo`.
 
@@ -295,9 +300,15 @@ persists them to `~/.config/rc-launcher/settings.json` (`RC_LAUNCHER_SETTINGS_FI
 
 Resume applies to `same-dir` spawn (the default); `RC_SPAWN=worktree`/`session` always
 launch fresh, since those modes are isolated by design. The liveness check and the
-desk/external ✕ use `ps`/`lsof` and are verified on macOS. On Linux they read
+desk/external ✕ use `ps`/`lsof` and are verified on macOS. A `claude -p` is a script's, not a
+session's: it is not badged, blocks no launch and is never closed. On Linux they read
 `/proc/<pid>/cwd` instead of `lsof`; `RealScanTest` runs that scan in CI, and the desk ✕ was
 checked once by hand in a container (2026-12-21). The external ✕ has not been tried there.
+
+`/status` runs `git status` in every project, and `RC_SNAPSHOT=1` writes a stash there. Neither
+runs what a repo's own config names (fsmonitor, hooks, filters). A repo with a filter of its
+own, as git-crypt sets up, gets no snapshot, because storing one unfiltered would keep the
+plaintext.
 
 Caveat: the launcher refuses to start a second session, but it cannot stop a desk claude
 you open by hand afterwards on a project the phone already holds. The opt-in desk-side
