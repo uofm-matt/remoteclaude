@@ -15,6 +15,51 @@ from pathlib import Path
 import rc_config as cfg
 
 
+# git runs in every project folder on a /status poll, outside any claude permission prompt,
+# so nothing that a repo's own config names may run then
+_NO_EXEC = (
+    ("core.fsmonitor", ""),
+    ("core.hooksPath", os.devnull),
+    ("commit.gpgSign", "false"),
+    ("submodule.recurse", "false"),
+)
+
+
+def _own_filters(path: str, timeout: float | None) -> list[str]:
+    """The filters that path's own config defines, included files too. git runs them to tell
+    whether a file changed. The user's own (git-lfs as usually installed) are left alone."""
+    out = subprocess.run(
+        [cfg.GIT, "-C", path, "config", "--show-scope", "--name-only", "-z"]
+        + ["--get-regexp", r"^filter\..*\.(clean|smudge|process)$"],
+        capture_output=True,
+        text=True,
+        errors="replace",
+        timeout=timeout,
+    ).stdout.split("\0")
+    return sorted(
+        {
+            key.removeprefix("filter.").rsplit(".", 1)[0]
+            for scope, key in zip(out[::2], out[1::2], strict=False)
+            if scope in ("local", "worktree")
+        }
+    )
+
+
+def _quiet_env(filters: list[str]) -> dict[str, str]:
+    """The environment that overrides those settings. Not -c, which cannot carry a filter
+    name with a "=" in it."""
+    off = [*_NO_EXEC]
+    for name in filters:
+        off += [
+            (f"filter.{name}.{verb}", "") for verb in ("clean", "smudge", "process")
+        ]
+        off.append((f"filter.{name}.required", "false"))
+    env = os.environ | {"GIT_CONFIG_COUNT": str(len(off))}
+    for n, (key, value) in enumerate(off):
+        env |= {f"GIT_CONFIG_KEY_{n}": key, f"GIT_CONFIG_VALUE_{n}": value}
+    return env
+
+
 def _git(path: str, *args: str, **kw) -> subprocess.CompletedProcess:
     """A git call against path's work tree, output captured — the git counterpart of
     tmux(). `-C` rather than cwd= so the argv carries its own root, and no OSError
@@ -23,6 +68,7 @@ def _git(path: str, *args: str, **kw) -> subprocess.CompletedProcess:
     refreshes the index under index.lock, and now that /status polls every repo it would
     race a desk `git add`/`commit` with "Unable to create index.lock"."""
     argv = [cfg.GIT, "--no-optional-locks", "-C", path, *args]
+    kw["env"] = _quiet_env(_own_filters(path, kw.get("timeout")))
     # errors=: a branch name or message that is not UTF-8 must not raise out of /status or
     # stop a launch
     return subprocess.run(argv, capture_output=True, text=True, errors="replace", **kw)
@@ -41,7 +87,12 @@ def _git_state(proj: str) -> dict | None:
         return None
     try:
         out = _git(
-            path, "status", "--porcelain=v2", "--branch", timeout=cfg.GIT_STATUS_TIMEOUT
+            path,
+            "status",
+            "--porcelain=v2",
+            "--branch",
+            "--ignore-submodules=dirty",  # looking inside one would run its config
+            timeout=cfg.GIT_STATUS_TIMEOUT,
         )
     except (OSError, subprocess.TimeoutExpired):
         # git missing under the minimal launchd PATH, or a hung/slow repo (index.lock, slow
@@ -108,6 +159,10 @@ def snapshot(proj: str) -> str | None:
 
     try:
         git("rev-parse", "--is-inside-work-tree")
+        if _own_filters(path, _SNAP_WAIT):
+            # unfiltered, a snapshot would store git-crypt's plaintext or LFS's bytes
+            cfg.log_event("snap", proj, "skipped: the repo's config has its own filter")
+            return None
         if not (sha := git("stash", "create")):
             return None
         ref = f"refs/rc-snapshots/{proj}/{int(time.time())}"

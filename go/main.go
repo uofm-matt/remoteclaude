@@ -127,7 +127,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.send(w, r, http.StatusNotFound, []byte("not found"), sendOpts{closeConn: r.ContentLength != 0})
 		return
 	}
-	if !s.authed(r, q) {
+	if !s.authed(r, q) || actions[r.URL.Path] && !ownOrigin(r) {
 		s.send(w, r, 403, []byte("forbidden"), sendOpts{closeConn: r.Method == http.MethodPut})
 		return
 	}
@@ -143,6 +143,24 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		s.send(w, r, 501, []byte("unsupported"), sendOpts{closeConn: true})
 	}
+}
+
+// the routes that change something, all reached by GET
+var actions = map[string]bool{"/launch": true, "/stop": true, "/create": true, "/addroot": true, "/settings": true}
+
+// ownOrigin is false when a browser says that a page of another origin asked. SameSite=Strict
+// lets one on another port of the same host send the cookie. A client that sends neither header
+// (curl) has no cookie of the user's to misuse.
+func ownOrigin(r *http.Request) bool {
+	if site := r.Header.Get("Sec-Fetch-Site"); site != "" {
+		return site == "same-origin" || site == "none"
+	}
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return true
+	}
+	u, err := url.Parse(origin)
+	return err == nil && u.Host == r.Host
 }
 
 func isFiles(path string) bool { return path == "/files" || strings.HasPrefix(path, "/files/") }

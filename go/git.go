@@ -24,9 +24,57 @@ type gitInfo struct {
 func (s *Server) git(ctx context.Context, path string, args ...string) (string, error) {
 	argv := append([]string{"--no-optional-locks", "-C", path}, args...)
 	cmd := exec.CommandContext(ctx, s.cfg.GitBin, argv...)
+	cmd.Env = quietEnv(s.ownFilters(ctx, path))
 	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()
 	return string(out), err
+}
+
+// git runs in every project folder on a /status poll, outside any claude permission prompt,
+// so nothing that a repo's own config names may run then.
+var noExec = [][2]string{
+	{"core.fsmonitor", ""},
+	{"core.hooksPath", os.DevNull},
+	{"commit.gpgSign", "false"},
+	{"submodule.recurse", "false"},
+}
+
+// ownFilters are the filters that path's own config defines, included files too. git runs
+// them to tell whether a file changed. The user's own (git-lfs as usually installed) are left
+// alone.
+func (s *Server) ownFilters(ctx context.Context, path string) []string {
+	cmd := exec.CommandContext(ctx, s.cfg.GitBin, "-C", path, "config", "--show-scope", "--name-only", "-z",
+		"--get-regexp", `^filter\..*\.(clean|smudge|process)$`)
+	cmd.WaitDelay = time.Second
+	out, _ := cmd.Output() // exit 1 is "none"
+	var names []string
+	fields := strings.Split(string(out), "\x00")
+	for i := 0; i+1 < len(fields); i += 2 {
+		scope, key := fields[i], strings.TrimPrefix(fields[i+1], "filter.")
+		if scope == "local" || scope == "worktree" {
+			names = append(names, key[:strings.LastIndex(key, ".")])
+		}
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
+}
+
+// quietEnv is the environment that overrides those settings. Not -c, which cannot carry a
+// filter name with a "=" in it.
+func quietEnv(filters []string) []string {
+	off := slices.Clone(noExec)
+	for _, name := range filters {
+		for _, verb := range []string{"clean", "smudge", "process"} {
+			off = append(off, [2]string{"filter." + name + "." + verb, ""})
+		}
+		off = append(off, [2]string{"filter." + name + ".required", "false"})
+	}
+	env := append(os.Environ(), "GIT_CONFIG_COUNT="+strconv.Itoa(len(off)))
+	for i, kv := range off {
+		n := strconv.Itoa(i)
+		env = append(env, "GIT_CONFIG_KEY_"+n+"="+kv[0], "GIT_CONFIG_VALUE_"+n+"="+kv[1])
+	}
+	return env
 }
 
 func hasGitDir(path string) bool {
@@ -48,7 +96,8 @@ func (s *Server) gitState(proj string) *gitInfo {
 	timeout := time.Duration(envFloat("RC_GIT_STATUS_TIMEOUT", 3) * float64(time.Second))
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	out, err := s.git(ctx, path, "status", "--porcelain=v2", "--branch")
+	out, err := s.git(ctx, path, "status", "--porcelain=v2", "--branch",
+		"--ignore-submodules=dirty") // looking inside one would run its config
 	if err != nil {
 		return nil
 	}
@@ -129,6 +178,11 @@ func (s *Server) snapshot(proj string) string {
 			}
 		}
 		return failed(out, err)
+	}
+	if len(s.ownFilters(ctx, path)) > 0 {
+		// unfiltered, a snapshot would store git-crypt's plaintext or LFS's bytes
+		logEvent("snap", proj, "skipped: the repo's config has its own filter")
+		return ""
 	}
 	sha, err := s.git(ctx, path, "stash", "create")
 	if err != nil {

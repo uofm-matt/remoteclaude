@@ -13,6 +13,7 @@ import shutil
 import signal
 import subprocess
 import time
+from collections.abc import Iterator
 
 import rc_config as cfg
 
@@ -78,11 +79,43 @@ def _alive(pid: int) -> bool:
 
 # options whose value is always there and never holds a space, and options without one
 _ONE_WORD_VALUE = frozenset(
-    ("--model", "--fallback-model", "--permission-mode", "--effort", "--session-id")
+    (
+        "--model",
+        "--fallback-model",
+        "--permission-mode",
+        "--effort",
+        "--session-id",
+        "--output-format",
+        "--input-format",
+    )
 )
 _NO_VALUE = frozenset(
     "--continue -c --fork-session --dangerously-skip-permissions --verbose".split()
 )
+
+
+def _arguments(command: str) -> Iterator[str]:
+    """What follows claude on a command line as ps prints it."""
+    words = command.split()
+    # a claude that is a script runs as its interpreter's argument: /bin/sh /x/claude --model ...
+    program = (n for n, w in enumerate(words) if os.path.basename(w) == "claude")
+    return iter(words[next(program, 0) + 1 :])
+
+
+def _is_headless(command: str) -> bool:
+    """Whether claude runs in print mode, as a script or an agent starts it: no session to
+    badge, to block a launch or to close. As in _is_remote, the option counts only behind
+    options known to end before it, so every doubt ends as a session."""
+    rest = _arguments(command)
+    for arg in rest:
+        name = arg.split("=")[0]
+        if name in ("-p", "--print"):
+            return True
+        if arg in _ONE_WORD_VALUE:
+            next(rest, None)
+        elif name not in _ONE_WORD_VALUE | _NO_VALUE:
+            return False
+    return False
 
 
 def _is_remote(command: str) -> bool:
@@ -94,10 +127,7 @@ def _is_remote(command: str) -> bool:
     with nothing or an option behind it. Every other doubt ends as a desk session, which
     stays. A prompt that starts just like the subcommand ("rc --help says ...") is taken for
     it: ps shows no difference."""
-    words = command.split()
-    # a claude that is a script runs as its interpreter's argument: /bin/sh /x/claude --model ...
-    program = (n for n, w in enumerate(words) if os.path.basename(w) == "claude")
-    rest = iter(words[next(program, 0) + 1 :])
+    rest = _arguments(command)
     for arg in rest:
         name = arg.split("=")[0]
         if name in ("--remote-control", "--rc"):
@@ -129,11 +159,10 @@ def _claude_pids() -> list[tuple[int, str, bool | None]]:
     if not pids:
         return []
     listed = _lines([PS, "-ww", "-o", "pid=", "-o", "command=", "-p", ",".join(pids)])
-    is_rc = {
-        row[0]: _is_remote(row[1])
-        for ln in listed
-        if len(row := ln.split(None, 1)) == 2
-    }
+    rows = [row for ln in listed if len(row := ln.split(None, 1)) == 2]
+    is_rc = {pid: _is_remote(command) for pid, command in rows}
+    headless = {pid for pid, command in rows if _is_headless(command)}
+    pids = [pid for pid in pids if pid not in headless]
     cwds = _cwds(pids)
     return [(int(pid), cwds[pid], is_rc.get(pid)) for pid in pids if pid in cwds]
 

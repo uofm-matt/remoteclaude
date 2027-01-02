@@ -25,6 +25,16 @@ def uint(raw: str | None, default: int) -> int | None:
     return int(raw) if ok else None
 
 
+def own_origin(headers) -> bool:
+    """False when a browser says that a page of another origin asked. SameSite=Strict lets
+    one on another port of the same host send the cookie. A client that sends neither header
+    (curl) has no cookie of the user's to misuse."""
+    if (site := headers.get("Sec-Fetch-Site")) is not None:
+        return site in ("same-origin", "none")
+    origin = headers.get("Origin")
+    return origin is None or urlsplit(origin).netloc == headers.get("Host")
+
+
 class SafeHandler(BaseHTTPRequestHandler):
     """BaseHTTPRequestHandler with the two failure modes closed that need no token to reach."""
 

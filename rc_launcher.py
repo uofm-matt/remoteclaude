@@ -30,6 +30,10 @@ import rc_share
 import rc_tmux
 
 
+# the routes that change something, all reached by GET
+_ACTIONS = frozenset(("/launch", "/stop", "/create", "/addroot", "/settings"))
+
+
 def _is_files(path: str) -> bool:
     """The /files subtree, matched the same way by every verb — '/files' itself or
     anything under it, never a '/filesomething' sibling."""
@@ -122,7 +126,9 @@ class Handler(rc_http.SafeHandler):
         # unauthenticated: leaks only a source hash, doubles as the watchdog liveness probe
         if u.path == "/version":
             return self._json({"version": cfg.VERSION})
-        if not self._authed(q):
+        if not self._authed(q) or (
+            u.path in _ACTIONS and not rc_http.own_origin(self.headers)
+        ):
             return self._send(403, b"forbidden")
         match u.path:
             case "/":
